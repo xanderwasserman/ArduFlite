@@ -42,6 +42,7 @@ void InertialSubsystem::configure(const Config& config)
     _config    = config;
     _transform = AxisTransform{ config.axes };
     _motion    = MotionDetector{ config.motion };
+    _calibration.configure(config.calibration);
 
     _accelFilter.setAlpha(config.accelAlpha);
     _gyroFilter.setAlpha(config.gyroAlpha);
@@ -196,26 +197,62 @@ void InertialSubsystem::runTaskLoop()
     }
 }
 
-bool InertialSubsystem::calibrate(CalibrationService::Kind kind)
+Status InertialSubsystem::startCalibration(CalibrationService::Kind kind)
 {
-    if (_scheduler == nullptr) { return false; }
-    if (_calibration.request(kind) != Status::Ok) { return false; }
+    if (_clock == nullptr) { return Status::NotPresent; }
 
-    // If the task is not running yet — begin() calls this for the barometric
-    // reference — drive the machine here instead of waiting on a task that does
-    // not exist.
-    const bool driveLocally = (_task == nullptr);
-    const float dt = 1.0f / static_cast<float>(_config.taskRate_hz);
+    // A result left by a run that timed out is discarded: its caller has
+    // already been told it failed.
+    if (!_calibrationDeadline) { _calibration.acknowledge(); }
 
-    for (;;)
+    const Status status = _calibration.request(kind);
+    if (status == Status::Ok)
     {
-        const CalibrationService::State state = _calibration.state();
-        if (state == CalibrationService::State::Complete) { return true; }
-        if (state == CalibrationService::State::Failed)   { return false; }
-
-        if (driveLocally) { tick(dt); }
-        (*_scheduler).sleepFor(std::chrono::milliseconds{ driveLocally ? 2 : 50 });
+        _calibrationDeadline = (*_clock).now() + _calibration.duration() + kCalibrationGrace;
     }
+    return status;
+}
+
+InertialSubsystem::CalibrationOutcome InertialSubsystem::pollCalibration()
+{
+    CalibrationOutcome outcome;
+    outcome.kind = _calibration.activeKind();
+
+    switch (_calibration.state())
+    {
+        case CalibrationService::State::Idle:
+        case CalibrationService::State::Running:
+            if (!_calibrationDeadline || (*_clock).now() < *_calibrationDeadline) { return outcome; }
+            _calibration.cancel();
+            _calibrationDeadline.reset();
+            outcome.state = CalibrationOutcome::State::Failed;
+            outcome.error = Status::Timeout;
+            return outcome;
+
+        case CalibrationService::State::Failed:
+            outcome.state = CalibrationOutcome::State::Failed;
+            outcome.error = _calibration.lastError();
+            break;
+
+        case CalibrationService::State::Complete:
+            outcome.state = CalibrationOutcome::State::Applied;
+            if (outcome.kind == CalibrationService::Kind::Inertial)
+            {
+                outcome.offsets = _calibration.inertialOffsets();
+                setOffsets(outcome.offsets);
+                outcome.stored = storeOffsets(outcome.offsets);
+            }
+            else
+            {
+                outcome.referencePressure_hpa = _calibration.referencePressure_hpa();
+                setReferencePressure_hpa(outcome.referencePressure_hpa);
+            }
+            break;
+    }
+
+    _calibration.acknowledge();
+    _calibrationDeadline.reset();
+    return outcome;
 }
 
 bool InertialSubsystem::loadStoredOffsets(InertialOffsets& out)
@@ -263,6 +300,7 @@ void InertialSubsystem::tick(float dt_s)
     {
         _offsets = _pendingOffsets;
         _offsetsPending.store(false, std::memory_order_relaxed);
+        resetFilters();
     }
     if (_referencePressurePending.load(std::memory_order_acquire))
     {
@@ -451,7 +489,7 @@ void InertialSubsystem::tick(float dt_s)
 
     // ── 11. calibration, if any is pending ─────────────────────────────────
     // Raw, sensor-frame values, matching the frame the offsets are stored in.
-    _calibration.service(rawAccel_g, rawGyro_dps, pressure_hpa, now);
+    _calibration.service(rawAccel_g, rawGyro_dps, burstOk, pressure_hpa, now);
 
     // ── 12. publish — one seqlock write, last ──────────────────────────────
     ImuState published{};

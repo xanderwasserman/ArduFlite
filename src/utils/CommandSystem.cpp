@@ -9,6 +9,7 @@
 #include "src/hal/board/Board.h"
 #include "src/utils/CommandSystem.h"
 #include "src/mission_planner/MissionPlanner.h"
+#include "src/state/GroundSafety.h"
 #include "src/utils/Logging.h"
 #include "src/utils/ConfigHelpers.h"
 #include "src/utils/ControlMixer.h"
@@ -72,6 +73,8 @@ void CommandSystem::processCommands(ArduFliteController* controller, arduflite::
                                      arduflite::device::RcLink* rcLink)
 {
     if (!commandQueue_) return;
+    if (calibrating_) { finishCalibration(controller, imu); }
+
     SystemCommand cmd;
 
     // Process up to MAX_COMMANDS_PER_TICK pending commands (non-blocking)
@@ -96,30 +99,41 @@ void CommandSystem::processCommands(ArduFliteController* controller, arduflite::
             case CMD_CALIBRATE:
             {
                 LOG_DBG("Processing CALIBRATE command...");
-                if (imu != nullptr && controller != nullptr)
-                {
-                    // The controller is still paused, deliberately: calibration
-                    // requires the airframe to be still, and live control
-                    // surfaces responding to stick input during it is both
-                    // confusing and a finger hazard. This is a usability and
-                    // safety choice, and deliberate.
-                    controller->pauseTasks();
-
-                    // Telemetry is deliberately NOT paused: calibration runs
-                    // inside the sampling task, which keeps ticking and feeding
-                    // the watchdog, so the operator can watch the aircraft stay
-                    // still rather than stare at a frozen display.
-                    if (!imu->calibrate(arduflite::estimation::CalibrationService::Kind::Inertial))
-                    {
-                        LOG_ERR("IMU calibration failed!");
-                    }
-
-                    controller->resumeTasks();
-                }
-                else
+                if (imu == nullptr || controller == nullptr)
                 {
                     LOG_ERR("CMD_CALIBRATE: requires non-null IMU and Controller pointers - one is missing.");
+                    break;
                 }
+                if (calibrating_)
+                {
+                    LOG_WARN("IMU calibration already running.");
+                    break;
+                }
+                // Checked here as well as at each source: the button reaches
+                // this queue without a check of its own, and pausing the
+                // control loops in flight is not recoverable.
+                if (groundCommandBlock(controller->isArmed(), getFlightState()) != GroundBlock::None)
+                {
+                    LOG_ERR("IMU calibration refused: armed or in flight.");
+                    break;
+                }
+                if (const arduflite::Status status = imu->startCalibration(
+                        arduflite::estimation::CalibrationService::Kind::Inertial);
+                    status != arduflite::Status::Ok)
+                {
+                    LOG_ERR("IMU calibration not started: %s", arduflite::toString(status));
+                    break;
+                }
+
+                // The control loops pause, deliberately: calibration needs the
+                // airframe still, and surfaces answering the sticks during it
+                // are confusing and a finger hazard. This loop keeps running
+                // and draining commands; finishCalibration() resumes them.
+                // Telemetry keeps running too: the sampling task accumulates
+                // the calibration while it ticks.
+                controller->pauseTasks();
+                calibrating_ = true;
+                LOG_INF("IMU calibration started. Keep the aircraft still until it reports complete.");
                 break;
             }
 
@@ -191,7 +205,11 @@ void CommandSystem::processCommands(ArduFliteController* controller, arduflite::
                 LOG_DBG("Processing CMD_SET_ARM: state=%s", cmd.x_value ? "YES" : "NO");
                 if (controller != nullptr)
                 {
-                    if (cmd.x_value)
+                    if (cmd.x_value && calibrating_)
+                    {
+                        LOG_ERR("ARM REJECTED - IMU calibration in progress.");
+                    }
+                    else if (cmd.x_value)
                     {
                         // Run preflight checks and arm if passed
                         bool armed = controller->arm(rcLink);
@@ -429,4 +447,52 @@ void CommandSystem::processCommands(ArduFliteController* controller, arduflite::
             }
         } // end switch
     } // end while
+}
+
+void CommandSystem::finishCalibration(ArduFliteController* controller,
+                                      arduflite::estimation::InertialSubsystem* imu)
+{
+    using Outcome = arduflite::estimation::InertialSubsystem::CalibrationOutcome;
+    if (imu == nullptr || controller == nullptr) { return; }
+
+    const Outcome outcome = imu->pollCalibration();
+    switch (outcome.state)
+    {
+        case Outcome::State::Running:
+            return;
+
+        case Outcome::State::Applied:
+            LOG_INF("IMU calibration complete. Gyro bias %.2f, %.2f, %.2f deg/s; "
+                    "accel offset %.3f, %.3f, %.3f g.",
+                    outcome.offsets.gyro_dps.x, outcome.offsets.gyro_dps.y, outcome.offsets.gyro_dps.z,
+                    outcome.offsets.accel_g.x, outcome.offsets.accel_g.y, outcome.offsets.accel_g.z);
+            if (!outcome.stored)
+            {
+                LOG_ERR("IMU calibration NOT saved - it applies until reboot only.");
+            }
+            break;
+
+        case Outcome::State::Failed:
+            switch (outcome.error)
+            {
+                case arduflite::Status::Timeout:
+                    LOG_ERR("IMU calibration abandoned: the IMU is not sampling.");
+                    break;
+                case arduflite::Status::IoError:
+                    LOG_ERR("IMU calibration failed: too few good IMU readings. Check the IMU.");
+                    break;
+                case arduflite::Status::OutOfRange:
+                    LOG_ERR("IMU calibration rejected: readings out of range (imu.expected_g, "
+                            "imu.gravity_tol_g, imu.gyro_bias_max_dps). Keep the aircraft level "
+                            "and still and try again.");
+                    break;
+                default:
+                    LOG_ERR("IMU calibration failed: %s.", arduflite::toString(outcome.error));
+                    break;
+            }
+            break;
+    }
+
+    controller->resumeTasks();
+    calibrating_ = false;
 }

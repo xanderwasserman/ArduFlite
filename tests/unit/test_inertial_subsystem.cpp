@@ -725,6 +725,56 @@ TEST_F(SubsystemTest, CalibrationIsFedRawSensorFrameValues)
     EXPECT_NEAR(offsets.gyro_dps.y, 0.5f, 1e-3f);
 }
 
+TEST_F(SubsystemTest, ACompletedCalibrationIsAppliedSavedAndFreesTheService)
+{
+    build(defaultConfig());
+    ASSERT_EQ(subsystem->startCalibration(CalibrationService::Kind::Inertial), Status::Ok);
+    EXPECT_EQ(subsystem->pollCalibration().state,
+              InertialSubsystem::CalibrationOutcome::State::Running);
+
+    imu.accel_g  = Vec3f{ 0.0f, 0.0f, 1.0f };
+    imu.gyro_dps = Vec3f{ 1.5f, -2.0f, 0.5f };
+    for (int i = 0; i < 6000; ++i)
+    {
+        clock.advanceMs(2);
+        subsystem->tick(0.002f);
+    }
+
+    const auto outcome = subsystem->pollCalibration();
+    ASSERT_EQ(outcome.state, InertialSubsystem::CalibrationOutcome::State::Applied);
+    EXPECT_TRUE(outcome.stored);
+    EXPECT_NEAR(outcome.offsets.gyro_dps.x, 1.5f, 1e-3f);
+
+    subsystem->tick(0.002f);
+    EXPECT_NEAR(subsystem->offsets().gyro_dps.y, -2.0f, 1e-3f) << "applied on the next tick";
+
+    InertialOffsets stored{};
+    ASSERT_TRUE(subsystem->loadStoredOffsets(stored));
+    EXPECT_NEAR(stored.gyro_dps.z, 0.5f, 1e-3f) << "survives a reboot";
+
+    EXPECT_EQ(subsystem->startCalibration(CalibrationService::Kind::Inertial), Status::Ok)
+        << "a finished calibration must not leave the service busy";
+}
+
+TEST_F(SubsystemTest, ACalibrationThatNeverRunsTimesOutAndFreesTheService)
+{
+    build(defaultConfig());
+    ASSERT_EQ(subsystem->startCalibration(CalibrationService::Kind::Inertial), Status::Ok);
+
+    // No ticks: the sampling task is not running.
+    clock.advanceMs(10000);
+    EXPECT_EQ(subsystem->pollCalibration().state,
+              InertialSubsystem::CalibrationOutcome::State::Running) << "still within the grace period";
+
+    clock.advanceMs(6000);
+    const auto outcome = subsystem->pollCalibration();
+    EXPECT_EQ(outcome.state, InertialSubsystem::CalibrationOutcome::State::Failed);
+    EXPECT_EQ(outcome.error, Status::Timeout);
+
+    EXPECT_EQ(subsystem->startCalibration(CalibrationService::Kind::Inertial), Status::Ok)
+        << "a timed-out calibration must not leave the service busy";
+}
+
 // ── Degraded hardware ───────────────────────────────────────────────────────
 
 TEST_F(SubsystemTest, RunsWithNoSensorsFittedAtAll)

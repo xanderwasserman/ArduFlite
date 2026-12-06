@@ -18,6 +18,8 @@
 #define ARDUFLITE_ESTIMATION_INERTIAL_SUBSYSTEM_H
 
 #include <atomic>
+#include <chrono>
+#include <optional>
 #include <span>
 
 #include "src/estimation/AltitudeFilter.h"
@@ -87,6 +89,9 @@ public:
 
         /// Launch and stability detection (imu.launch_* keys).
         MotionDetector::Config motion{};
+
+        /// Calibration duration and acceptance limits.
+        CalibrationService::Config calibration{};
     };
 
     /**
@@ -137,14 +142,48 @@ public:
     /// Lock-free read. THE public API for every other task.
     [[nodiscard]] ImuState state() const { return _state.read(); }
 
+    /// What pollCalibration() found.
+    struct CalibrationOutcome
+    {
+        enum class State : std::uint8_t { Running, Applied, Failed };
+
+        State                    state  = State::Running;
+        CalibrationService::Kind kind   = CalibrationService::Kind::Inertial;
+        InertialOffsets          offsets{};          ///< Applied, Inertial
+        float                    referencePressure_hpa = 0.0f;   ///< Applied, Barometric
+        bool                     stored = false;     ///< Applied, Inertial: saved to flash
+        Status                   error  = Status::Ok;            ///< Failed; Timeout if it never finished
+    };
+
+    /// How long past its own duration a calibration may take before
+    /// pollCalibration() gives up on it.
+    static constexpr std::chrono::seconds kCalibrationGrace{ 5 };
+
     /**
-     * @brief Run a calibration to completion, blocking the CALLING task.
+     * @brief Start a calibration. Returns at once.
      *
-     * The sampling task is NOT suspended — it keeps ticking, publishing attitude
+     * The sampling task is NOT suspended: it keeps ticking, publishing attitude
      * and feeding the watchdog, and accumulates one sample per tick (ADR-034).
-     * Only the caller waits, and it holds nothing while waiting.
+     * @return Status::Busy while a previous run is active,
+     *         Status::NotPresent before bind().
      */
-    bool calibrate(CalibrationService::Kind kind);
+    [[nodiscard]] Status startCalibration(CalibrationService::Kind kind);
+
+    /**
+     * @brief Check on a calibration started with startCalibration(), and apply
+     *        the result once it completes.
+     *
+     * Inertial offsets are staged for the next tick and saved; a barometric
+     * reference is staged. The service is then free for the next run. Call
+     * from the task that started the calibration, never from the sampling
+     * task: saving writes flash.
+     *
+     * A run still unfinished kCalibrationGrace after its duration is cancelled
+     * and reported Failed with Status::Timeout. That is what happens when the
+     * sampling task is not running, so a caller waiting on the outcome is
+     * never left waiting for good.
+     */
+    CalibrationOutcome pollCalibration();
 
     /// Persisted offsets, CRC-protected. Returns false if none are stored.
     bool loadStoredOffsets(InertialOffsets& out);
@@ -159,7 +198,8 @@ public:
      * rather than written into the live set: the tick reads all six floats, and
      * a plain cross-task write lets it see three new components and three old
      * ones — a one-tick attitude glitch after every calibration. Staging keeps
-     * the tick lock-free.
+     * the tick lock-free. Adopting them also resets the filters, whose history
+     * was built on the old offsets.
      */
     void setOffsets(const InertialOffsets& offsets);
 
@@ -234,6 +274,7 @@ private:
 
     MotionDetector     _motion;
     CalibrationService _calibration;
+    std::optional<hal::Clock::time_point> _calibrationDeadline;   ///< set while a run is outstanding
 
     InertialOffsets   _offsets{};
     InertialOffsets   _pendingOffsets{};

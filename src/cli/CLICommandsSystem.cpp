@@ -120,7 +120,7 @@ void cmdCalibrateIMU(const String &args)
         cmd.type = CMD_CALIBRATE;
         CommandSystem::instance().pushCommand(cmd);
 
-        LOG("IMU calibration queued. Tasks will pause during calibration.");
+        LOG("IMU calibration queued. The control loops pause until it completes.");
     }
     else
     {

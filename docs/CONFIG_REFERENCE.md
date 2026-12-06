@@ -345,6 +345,11 @@ degrades roll and pitch — the axes the control loops fly on.
 
 ### Calibration Validation
 
+`calibrate imu` stores its result only if the averaged reading is within these
+limits, and the pre-arm check applies the same limits before arming. Samples
+from failed IMU reads are left out of the average. All three apply after a
+reboot.
+
 | Key | Default | Range | Description |
 |-----|---------|-------|-------------|
 | `imu.gyro_bias_max_dps` | 5.0 | 1.0 - 20.0 | Max acceptable gyro bias (deg/s) |

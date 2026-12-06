@@ -639,6 +639,9 @@ void arduflite_init()
         imuConfig.motion.gyroThrowMin_dps      = config.get<float>(CONFIG_KEY_IMU_LAUNCH_GYRO_DPS);
         imuConfig.motion.launchDebounce        =
             std::chrono::milliseconds{ config.get<int32_t>(CONFIG_KEY_IMU_LAUNCH_MS) };
+        imuConfig.calibration.expectedGravity_g  = config.get<float>(CONFIG_KEY_IMU_EXPECTED_G);
+        imuConfig.calibration.gravityTolerance_g = config.get<float>(CONFIG_KEY_IMU_GRAVITY_TOL_G);
+        imuConfig.calibration.gyroBiasMax_dps    = config.get<float>(CONFIG_KEY_IMU_GYRO_BIAS_MAX_DPS);
 
         // How the IMU is physically mounted: accelY, gyroX and gyroZ negated,
         // i.e. the map {+X, -Y, +Z}. A REFLECTION, determinant -1 — which is why

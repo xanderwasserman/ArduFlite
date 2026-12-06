@@ -138,7 +138,15 @@ public:
                          arduflite::device::RcLink *rcLink = nullptr);
 
 private:
+    /// Resume the control loops and report once a calibration has finished.
+    void finishCalibration(ArduFliteController* controller,
+                           arduflite::estimation::InertialSubsystem* imu);
+
     QueueHandle_t commandQueue_;  ///< FreeRTOS queue handle
+
+    /// A calibration is running: the control loops are paused until it ends,
+    /// and arming is refused. Touched only by processCommands().
+    bool calibrating_ = false;
 
     /// Private ctor/dtor for singleton enforcement
     CommandSystem();

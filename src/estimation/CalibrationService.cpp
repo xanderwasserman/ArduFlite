@@ -8,6 +8,8 @@
  */
 #include "src/estimation/CalibrationService.h"
 
+#include <cmath>
+
 namespace arduflite::estimation {
 
 Status CalibrationService::request(Kind kind)
@@ -55,7 +57,19 @@ void CalibrationService::finish(State outcome, Status error)
     _state.store(outcome, std::memory_order_release);
 }
 
-void CalibrationService::service(const Vec3f& accel_g, const Vec3f& gyro_dps,
+bool CalibrationService::plausible(const Vec3f& meanAccel_g, const Vec3f& meanGyro_dps) const
+{
+    const float gravity_g = std::sqrt(meanAccel_g.x * meanAccel_g.x +
+                                      meanAccel_g.y * meanAccel_g.y +
+                                      meanAccel_g.z * meanAccel_g.z);
+    if (std::fabs(gravity_g - _config.expectedGravity_g) > _config.gravityTolerance_g) { return false; }
+
+    return std::fabs(meanGyro_dps.x) <= _config.gyroBiasMax_dps &&
+           std::fabs(meanGyro_dps.y) <= _config.gyroBiasMax_dps &&
+           std::fabs(meanGyro_dps.z) <= _config.gyroBiasMax_dps;
+}
+
+void CalibrationService::service(const Vec3f& accel_g, const Vec3f& gyro_dps, bool inertialValid,
                                  float pressure_hpa, hal::Clock::time_point now)
 {
     const State current = _state.load(std::memory_order_relaxed);
@@ -94,7 +108,7 @@ void CalibrationService::service(const Vec3f& accel_g, const Vec3f& gyro_dps,
             ++_sampleCount;
         }
     }
-    else
+    else if (inertialValid)
     {
         _accelSum.x += accel_g.x;
         _accelSum.y += accel_g.y;
@@ -141,14 +155,19 @@ void CalibrationService::service(const Vec3f& accel_g, const Vec3f& gyro_dps,
         // Subtracting gravity from Z is what makes this an OFFSET rather than a
         // measurement — get it wrong and the aircraft believes it is in freefall
         // while sitting on the bench.
-        _offsets.accel_g = Vec3f{ _accelSum.x * inverse,
-                                  _accelSum.y * inverse,
-                                  _accelSum.z * inverse - 1.0f };
+        const Vec3f meanAccel_g{ _accelSum.x * inverse, _accelSum.y * inverse, _accelSum.z * inverse };
 
         // Gyroscope: every axis should read zero at rest, so the average IS the bias.
-        _offsets.gyro_dps = Vec3f{ _gyroSum.x * inverse,
-                                   _gyroSum.y * inverse,
-                                   _gyroSum.z * inverse };
+        const Vec3f meanGyro_dps{ _gyroSum.x * inverse, _gyroSum.y * inverse, _gyroSum.z * inverse };
+
+        if (!plausible(meanAccel_g, meanGyro_dps))
+        {
+            finish(State::Failed, Status::OutOfRange);
+            return;
+        }
+
+        _offsets.accel_g  = Vec3f{ meanAccel_g.x, meanAccel_g.y, meanAccel_g.z - 1.0f };
+        _offsets.gyro_dps = meanGyro_dps;
     }
 
     finish(State::Complete, Status::Ok);

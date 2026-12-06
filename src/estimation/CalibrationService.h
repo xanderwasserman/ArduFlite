@@ -84,10 +84,23 @@ public:
         /// not merely "more than zero": one reading taken during a bus fault
         /// would otherwise be stored as a calibration.
         std::uint32_t minimumSamples = 100;
+
+        /// An inertial result is stored only if the averaged acceleration is
+        /// this far or less from expectedGravity_g, and no gyro axis averages
+        /// more than gyroBiasMax_dps: the same limits the pre-arm check applies.
+        /// Anything else means the aircraft moved, was not level enough to
+        /// matter, or the sensor is faulty (imu.expected_g, imu.gravity_tol_g,
+        /// imu.gyro_bias_max_dps).
+        float expectedGravity_g  = 1.0f;
+        float gravityTolerance_g = 0.15f;
+        float gyroBiasMax_dps    = 5.0f;
     };
 
     CalibrationService() = default;
     explicit CalibrationService(const Config& config) : _config(config) {}
+
+    /// Replace the configuration. Only while Idle with nothing requested.
+    void configure(const Config& config) { _config = config; }
 
     /**
      * @brief Ask for a calibration run. Callable from any task.
@@ -104,12 +117,14 @@ public:
      *
      * @param accel_g       SENSOR frame, before AxisTransform
      * @param gyro_dps      SENSOR frame, before AxisTransform
+     * @param inertialValid false when this tick's IMU read failed; such
+     *                      samples are skipped rather than averaged
      * @param pressure_hpa  0 or negative when no barometer is fitted; such
      *                      samples are skipped rather than averaged as zero
      * @param now           monotonic time, for the duration window
      */
-    void service(const Vec3f& accel_g, const Vec3f& gyro_dps, float pressure_hpa,
-                 hal::Clock::time_point now);
+    void service(const Vec3f& accel_g, const Vec3f& gyro_dps, bool inertialValid,
+                 float pressure_hpa, hal::Clock::time_point now);
 
     [[nodiscard]] State  state() const { return _state.load(std::memory_order_acquire); }
     [[nodiscard]] Kind   activeKind() const { return _kind; }
@@ -130,8 +145,12 @@ public:
     /// Consume a Complete/Failed result and return to Idle.
     void acknowledge();
 
+    /// How long a run collects samples.
+    [[nodiscard]] std::chrono::milliseconds duration() const { return _config.duration; }
+
 private:
     void finish(State outcome, Status error);
+    [[nodiscard]] bool plausible(const Vec3f& meanAccel_g, const Vec3f& meanGyro_dps) const;
 
     Config _config{};
 

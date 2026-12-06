@@ -41,7 +41,7 @@ void run(CalibrationService& service, int count, std::int64_t spanMs,
 {
     for (int i = 0; i < count; ++i)
     {
-        service.service(accel, gyro, pressure, at((spanMs * i) / count));
+        service.service(accel, gyro, true, pressure, at((spanMs * i) / count));
     }
 }
 
@@ -52,7 +52,7 @@ TEST(CalibrationService, StartsIdleAndIgnoresTicks)
     CalibrationService service;
     EXPECT_EQ(service.state(), State::Idle);
 
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(0));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(0));
     EXPECT_EQ(service.state(), State::Idle) << "must not accumulate unrequested";
 }
 
@@ -64,7 +64,7 @@ TEST(CalibrationService, RequestBeginsOnTheNextTickNotImmediately)
     // The requesting task is not the sampling task; nothing has ticked yet.
     EXPECT_EQ(service.state(), State::Idle);
 
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(0));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(0));
     EXPECT_EQ(service.state(), State::Running);
 }
 
@@ -72,7 +72,7 @@ TEST(CalibrationService, SecondRequestWhileRunningIsRejected)
 {
     CalibrationService service;
     ASSERT_EQ(service.request(Kind::Inertial), Status::Ok);
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(0));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(0));
     ASSERT_EQ(service.state(), State::Running);
 
     EXPECT_EQ(service.request(Kind::Barometric), Status::Busy);
@@ -83,7 +83,7 @@ TEST(CalibrationService, CompletedResultMustBeAcknowledgedBeforeReRunning)
     CalibrationService service;
     ASSERT_EQ(service.request(Kind::Inertial), Status::Ok);
     run(service, 500, 9999);
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(10000));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(10000));
     ASSERT_EQ(service.state(), State::Complete);
 
     EXPECT_EQ(service.request(Kind::Inertial), Status::Busy)
@@ -105,7 +105,7 @@ TEST(CalibrationService, CancelAbandonsARunningCalibration)
     EXPECT_EQ(service.state(), State::Idle);
 
     // Ticks after a cancel must not resurrect the run.
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(11000));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(11000));
     EXPECT_EQ(service.state(), State::Idle);
 }
 
@@ -118,7 +118,7 @@ TEST(CalibrationService, GyroBiasIsTheAverageReading)
 
     const Vec3f bias{ 0.5f, -1.25f, 2.0f };
     run(service, 500, 9999, kLevelAccel, bias);
-    service.service(kLevelAccel, bias, 1013.25f, at(10000));
+    service.service(kLevelAccel, bias, true, 1013.25f, at(10000));
 
     ASSERT_EQ(service.state(), State::Complete);
     const auto offsets = service.inertialOffsets();
@@ -139,7 +139,7 @@ TEST(CalibrationService, AccelOffsetRemovesGravityFromZOnly)
 
     const Vec3f reading{ 0.02f, -0.03f, 1.04f };   // level, with small biases
     run(service, 500, 9999, reading);
-    service.service(reading, kZeroGyro, 1013.25f, at(10000));
+    service.service(reading, kZeroGyro, true, 1013.25f, at(10000));
 
     ASSERT_EQ(service.state(), State::Complete);
     const auto offsets = service.inertialOffsets();
@@ -153,7 +153,7 @@ TEST(CalibrationService, PerfectlyCalibratedSensorYieldsZeroOffsets)
     CalibrationService service;
     ASSERT_EQ(service.request(Kind::Inertial), Status::Ok);
     run(service, 500, 9999);
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(10000));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(10000));
 
     const auto offsets = service.inertialOffsets();
     EXPECT_NEAR(offsets.accel_g.z, 0.0f, 1e-5f);
@@ -167,7 +167,7 @@ TEST(CalibrationService, ReferencePressureIsTheAverage)
     CalibrationService service;
     ASSERT_EQ(service.request(Kind::Barometric), Status::Ok);
     run(service, 500, 9999, kLevelAccel, kZeroGyro, 990.0f);
-    service.service(kLevelAccel, kZeroGyro, 990.0f, at(10000));
+    service.service(kLevelAccel, kZeroGyro, true, 990.0f, at(10000));
 
     ASSERT_EQ(service.state(), State::Complete);
     EXPECT_NEAR(service.referencePressure_hpa(), 990.0f, 1e-3f);
@@ -183,7 +183,7 @@ TEST(CalibrationService, DeadBarometerFailsRatherThanAveragingZeros)
     // failed run PRESERVING it rather than about the initial value.
     ASSERT_EQ(service.request(Kind::Barometric), Status::Ok);
     run(service, 500, 9999, kLevelAccel, kZeroGyro, 990.0f);
-    service.service(kLevelAccel, kZeroGyro, 990.0f, at(10000));
+    service.service(kLevelAccel, kZeroGyro, true, 990.0f, at(10000));
     ASSERT_EQ(service.state(), State::Complete);
     ASSERT_NEAR(service.referencePressure_hpa(), 990.0f, 1e-3f);
     service.acknowledge();
@@ -192,9 +192,9 @@ TEST(CalibrationService, DeadBarometerFailsRatherThanAveragingZeros)
     ASSERT_EQ(service.request(Kind::Barometric), Status::Ok);
     for (int i = 0; i < 500; ++i)
     {
-        service.service(kLevelAccel, kZeroGyro, 0.0f, at(20000 + (9999 * i) / 500));
+        service.service(kLevelAccel, kZeroGyro, true, 0.0f, at(20000 + (9999 * i) / 500));
     }
-    service.service(kLevelAccel, kZeroGyro, 0.0f, at(30001));
+    service.service(kLevelAccel, kZeroGyro, true, 0.0f, at(30001));
 
     EXPECT_EQ(service.state(), State::Failed);
     EXPECT_EQ(service.lastError(), Status::IoError);
@@ -213,10 +213,45 @@ TEST(CalibrationService, TooFewSamplesFailsEvenIfSomeArrived)
     // Ten ticks across the whole window: enough to be non-zero, nowhere near
     // enough to average meaningfully — "more than zero" is not enough.
     run(service, 10, 9999);
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(10000));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(10000));
 
     EXPECT_EQ(service.state(), State::Failed);
     EXPECT_EQ(service.lastError(), Status::IoError);
+}
+
+TEST(CalibrationService, FailedReadsAreSkippedNotAveraged)
+{
+    CalibrationService service;
+    ASSERT_EQ(service.request(Kind::Inertial), Status::Ok);
+    for (int i = 0; i < 500; ++i)
+    {
+        service.service(Vec3f{}, Vec3f{}, false, 1013.25f, at((10000 * i) / 500));
+    }
+    service.service(Vec3f{}, Vec3f{}, false, 1013.25f, at(10000));
+
+    EXPECT_EQ(service.state(), State::Failed);
+    EXPECT_EQ(service.lastError(), Status::IoError);
+}
+
+TEST(CalibrationService, ImplausibleAveragesAreRejected)
+{
+    struct Case { const char* what; Vec3f accel; Vec3f gyro; };
+    const Case cases[] = {
+        { "no gravity: a sensor reading zeros", Vec3f{},                   kZeroGyro },
+        { "moved during the run",                Vec3f{ 0.0f, 0.0f, 1.4f }, kZeroGyro },
+        { "gyro bias beyond the limit",          kLevelAccel,               Vec3f{ 0.0f, 8.0f, 0.0f } },
+    };
+
+    for (const Case& c : cases)
+    {
+        CalibrationService service;
+        ASSERT_EQ(service.request(Kind::Inertial), Status::Ok);
+        run(service, 500, 10000, c.accel, c.gyro);
+        service.service(c.accel, c.gyro, true, 1013.25f, at(10000));
+
+        EXPECT_EQ(service.state(), State::Failed) << c.what;
+        EXPECT_EQ(service.lastError(), Status::OutOfRange) << c.what;
+    }
 }
 
 TEST(CalibrationService, FailedResultAlsoNeedsAcknowledging)
@@ -224,7 +259,7 @@ TEST(CalibrationService, FailedResultAlsoNeedsAcknowledging)
     CalibrationService service;
     ASSERT_EQ(service.request(Kind::Inertial), Status::Ok);
     run(service, 5, 9999);
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(10000));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(10000));
     ASSERT_EQ(service.state(), State::Failed);
 
     EXPECT_EQ(service.request(Kind::Inertial), Status::Busy);
@@ -239,15 +274,15 @@ TEST(CalibrationService, ProgressTracksTimeNotSampleCount)
     CalibrationService service;
     ASSERT_EQ(service.request(Kind::Inertial), Status::Ok);
 
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(0));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(0));
     EXPECT_EQ(service.progressPercent(), 0);
 
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(5000));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(5000));
     EXPECT_EQ(service.progressPercent(), 50)
         << "a stalled sensor must still show the run advancing to its timeout";
 
     run(service, 500, 9999);
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(10000));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(10000));
     EXPECT_EQ(service.progressPercent(), 100);
 }
 
@@ -260,11 +295,11 @@ TEST(CalibrationService, RunIsBoundedByTimeNotByTickCount)
 
     for (int i = 0; i < 200; ++i)
     {
-        service.service(kLevelAccel, kZeroGyro, 1013.25f, at(i * 25));   // 5 s of ticks
+        service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(i * 25));   // 5 s of ticks
     }
     EXPECT_EQ(service.state(), State::Running) << "half the window elapsed";
 
-    service.service(kLevelAccel, kZeroGyro, 1013.25f, at(10001));
+    service.service(kLevelAccel, kZeroGyro, true, 1013.25f, at(10001));
     EXPECT_EQ(service.state(), State::Complete);
 }
 

@@ -304,6 +304,25 @@ Once the system is running:
 - Control Operation:
     The attitude controller continuously computes new setpoints (from pilot input or test sequences), and the rate controller maintains stable flight even in the presence of disturbances.
 
+### Testing
+
+`./tests/run_tests.sh` runs everything that needs no hardware, on your computer:
+
+- the unit tests (GoogleTest, fetched on the first run), including the log
+  replay of the FL001 flight;
+- `host_sim`, the whole flight stack from simulated sensors through the
+  estimator and both control loops to the mixed surfaces;
+- the static checks: `tools/ci/check_layering.sh`, and the target-ABI warning
+  check when the ESP32 toolchain is installed.
+
+Options: `--san` builds with AddressSanitizer and UndefinedBehaviorSanitizer,
+`--m32` builds 32-bit like the firmware (needs gcc-multilib, Linux), `--no-checks`
+skips the static checks, and `--clean` starts from an empty build directory. CI
+runs the plain, 32-bit and sanitizer variants.
+
+Before a release, `tools/ci/check_full_warnings.sh` compiles every firmware file
+with `-Wall -Wextra`.
+
 # Contributing
 Contributions are welcome! Whether you're adding new telemetry modules, enhancing the CLI, or improving control algorithms, please fork the repository and submit a pull request. For major enhancements, open an issue to discuss your ideas.
 

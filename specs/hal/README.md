@@ -1,6 +1,6 @@
 # ArduFlite Hardware Abstraction Layer — Design Specification
 
-**Status:** Draft, awaiting review · **Date:** 2026-08-02 · **Baseline commit:** `9ca8484`
+**Status:** Implemented on `feature/hal-refactor`; flight verification outstanding (§06 appendix) · **Date:** 2026-08-02 · **Baseline commit:** `9ca8484`
 
 This directory contains the design for replacing ArduFlite's current ad-hoc hardware
 handling with a proper hardware abstraction layer.

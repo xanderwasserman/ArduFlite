@@ -34,7 +34,8 @@ L0  Static contracts          include direction, board validation   compile + CI
 ```
 
 L1–L3 all run under the existing `tests/run_tests.sh` and GoogleTest. No new
-tooling.
+tooling. The same script also builds and runs `tests/host_sim`, the whole stack
+from simulated sensors to mixed surfaces, in whichever mode the unit tests used.
 
 ## 3. The host platform (`hal/host`)
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# run_tests.sh — build and run the ArduFlite host-side unit test suite.
+# run_tests.sh — build and run the ArduFlite host-side tests: the unit test
+# suite, then host_sim (the whole flight stack, from simulated sensors to mixed
+# surfaces, on the host), then the static guards.
 #
-# Usage: ./tests/run_tests.sh [--clean] [--m32]
+# Usage: ./tests/run_tests.sh [--clean] [--no-checks] [--san | --m32]
 #
 #   --no-checks  Skip the static guards; run the unit tests only.
 #   --san   Build and run with AddressSanitizer + UndefinedBehaviorSanitizer.
@@ -26,12 +28,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/unit/build"
 CMAKE_EXTRA=()
 SKIP_CHECKS=0
+CLEAN=0
 
 for arg in "$@"; do
     case "$arg" in
         --clean)
-            echo "Removing build directory: ${BUILD_DIR}"
-            rm -rf "${BUILD_DIR}"
+            CLEAN=1
             ;;
         --no-checks)
             SKIP_CHECKS=1
@@ -58,6 +60,14 @@ for arg in "$@"; do
     esac
 done
 
+# After every option is read, so --clean empties the directories this run uses
+# whatever order the options came in.
+SIM_BUILD_DIR="${SCRIPT_DIR}/host_sim/$(basename "${BUILD_DIR}")"
+if [[ "${CLEAN}" == "1" ]]; then
+    echo "Removing build directories: ${BUILD_DIR} ${SIM_BUILD_DIR}"
+    rm -rf "${BUILD_DIR}" "${SIM_BUILD_DIR}"
+fi
+
 mkdir -p "${BUILD_DIR}"
 cd "${BUILD_DIR}"
 
@@ -78,6 +88,14 @@ cmake --build . --parallel "${JOBS}"
 
 echo "── Running tests ────────────────────────────────────────────────────────"
 ./unit_tests
+
+# Built in the same mode as the unit tests, in a matching build directory
+# (build, build-san or build-m32), so sanitizers and the 32-bit ABI cover it too.
+echo "── host_sim ─────────────────────────────────────────────────────────────"
+cmake -S "${SCRIPT_DIR}/host_sim" -B "${SIM_BUILD_DIR}" -DCMAKE_BUILD_TYPE=Debug \
+    ${CMAKE_EXTRA[@]+"${CMAKE_EXTRA[@]}"} > /dev/null
+cmake --build "${SIM_BUILD_DIR}" --parallel "${JOBS}" > /dev/null
+"${SIM_BUILD_DIR}/host_sim"
 
 # ── Static guards, run here rather than only in CI ───────────────────────────
 #

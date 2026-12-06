@@ -1,6 +1,6 @@
 # 06 — Migration Plan
 
-**Status:** Draft, revision 2 · **Date:** 2026-08-02
+**Status:** All phases implemented (0–10, with 6B) on `feature/hal-refactor`; the bench checklists and the first flight below are outstanding · **Date:** 2026-08-02, revision 2
 
 Ten phases. **Every phase ends with a flyable firmware.** No phase leaves the tree
 mid-refactor. Each is one branch and one PR.
@@ -457,7 +457,7 @@ Nothing here needs an airframe or a propeller. The board on USB is enough.
 
 **L3 log replay comes online here** and is the phase's primary gate.
 
-### Status — partially implemented
+### Status — done
 
 Landed and verified (238 host tests, both builds clean, layering passes):
 
@@ -466,7 +466,7 @@ Landed and verified (238 host tests, both builds clean, layering passes):
 | `Board` sensor **spans** | Replaced the single-pointer accessors from Phase 5. Empty span = not fitted; the interface no longer changes when a board gains a second IMU |
 | `device::Measurement` base | Interface correction — ADR-032 |
 | `estimation::ImuState` | Published snapshot type, `static_assert`-ed trivially copyable. `FlightState` deliberately absent |
-| `AttitudeEstimator` + `AdafruitMadgwickEstimator` | Wraps the library unchanged, `getYaw()`'s `+180.0f` included, so Phase 9 keeps a valid baseline |
+| `AttitudeEstimator` | The fusion interface. Its first implementation wrapped the Adafruit filter; Phase 9 replaced that with `MadgwickEstimator` (ADR-056) |
 | `MotionDetector` | Extracted verbatim. Its tests previously exercised a **re-implementation** of the thresholds, which could pass indefinitely while the real code diverged; they now drive the real class (11 tests) |
 | `FirstHealthySelector` | 8 tests covering failover, flap, all-dead and empty-span cases — none of which the current hardware can produce |
 | **R18 seqlock ordering** | Fixed in place across all four sites, rather than waiting for the rewrite. See below |
@@ -486,7 +486,7 @@ telemetry, CLI, web UI, state machine — compiled unchanged.
 |---|---|
 | Cutover to `InertialSubsystem` | `ArduFliteIMU` 1394 → 433 lines. Burn-down 123 → 114 |
 | `FlightState` out of the estimation layer | Not in `ImuState`; the façade merges it in from an atomic that StateManagement owns. Two owners is how a value drifts |
-| `Esp32SettingsStore` + `crc32` | Calibration in NVS with a CRC, one-way migration from EEPROM — ADR-035. 6 tests |
+| `Esp32SettingsStore` + `crc32` | Calibration in NVS with a CRC — ADR-035. No migration from the old EEPROM blob. 6 tests |
 | Cross-task offset staging | `setOffsets()` is called from the CLI task while the sampling task ticks. Staged and adopted at the top of the tick; a direct write let the tick observe three new components and three old ones |
 | Contract tests rewritten | The old source-grep test asserted identifiers that have all moved. Replaced with the invariants still worth grepping for — see below |
 
@@ -636,10 +636,12 @@ servos.
 The estimation layer is the aircraft's sense of which way is up. Nothing here
 needs an airframe, but all of it needs doing before the maiden flight.
 
-- [ ] **Calibration survives the upgrade.** Boot the new firmware on a board that
-      already has a stored calibration. The log must say
-      `Migrating calibration from EEPROM to NVS`, and `calibrate imu` must NOT
-      run on its own. Reboot: it should now load silently from NVS.
+- [ ] **Calibration is stored and survives a reboot.** There is no migration from
+      the old EEPROM blob (ADR-035): the first boot after the flash erase has no
+      calibration. Run `calibrate imu` with the aircraft level and still; it must
+      report `IMU calibration complete` with the measured gyro bias and accel
+      offset. Reboot: the gyro reads near 0 deg/s and the accelerometer near
+      1 g at rest, without calibrating again.
 - [ ] **Attitude matches pre-Phase-6 firmware.** A/B, one session: hold the board
       in each of the six orientations and compare roll/pitch/yaw against the old
       firmware. **Signs must match on every axis** — this is what catches the
@@ -686,10 +688,6 @@ test asserts −0.3 where the inverted order gives −0.7.
 It is also what makes **L3 log replay** possible rather than aspirational —
 replay is `tick()` driven from recorded samples, with no task, no scheduler and
 no board.
-
-Still to do: `InertialSubsystem` itself, the façade and cutover, `FlightState`
-moving to `StateManagement`, calibration offsets moving from EEPROM to
-`SettingsStore`, and L3 log replay.
 
 #### R18, fixed rather than deferred again
 
@@ -938,13 +936,13 @@ by diff. The only changes to those files are type and identifier renames.
 **Behaviour change:** CRSF battery telemetry starts reporting real values.
 **Risk:** low. Independent of Phases 3–6.
 
-### Status — in progress
+### Status — done; the power monitor is deferred (ADR-041)
 
 | Item | State |
 |---|---|
 | `NvsSettingsStore` | **Done in Phase 6** as `Esp32SettingsStore` (ADR-035) |
 | `ConfigPersistence` → `hal::KeyValueStore` | **Done** — ADR-040. `<Preferences.h>` no longer appears anywhere outside `src/hal/` |
-| `Console` for `Logging` and serial backends | **Done** — ADR-042/ADR-043. The serial telemetry backends reach it transitively through `LOG_N`; none touch `Serial` directly |
+| `Console` for `Logging` | **Done** — ADR-042/ADR-043. Nothing outside `src/hal/` touches `Serial`; MAVLink reaches the same port as a `hal::ByteStream` (ADR-065) |
 | `NeoPixelIndicator` for `StatusLED` | **Done.** `StatusLED` deleted; `Colors.h` now speaks `device::Rgb`/`BlinkPattern` directly |
 | `ButtonBase` → `hal::GpioPin&` | **Done.** No `digitalRead`/`pinMode` in the button classes |
 | Flash-telemetry rotation/purge policy | **Done** — extracted and host-tested (14 tests). See below |
@@ -1077,7 +1075,7 @@ reading on the pilot's display.
 
 **Risk:** low. **Done when:** the §00 §4 table is answerable with "one file".
 
-### Status — in progress
+### Status — done
 
 | Item | State |
 |---|---|
@@ -1176,7 +1174,7 @@ ATTITUDE_MODE now actually commands rates.
 #### `host_sim` — what it proved, and where it stopped
 
 `tests/host_sim` builds and runs the real `InertialSubsystem`,
-`AdafruitMadgwickEstimator`, `FirstHealthySelector`, `CalibrationService`,
+`MadgwickEstimator`, `FirstHealthySelector`, `CalibrationService`,
 `AltitudeFilter` and `AirframeMixer` on a laptop. No Arduino, no FreeRTOS, no
 ESP32, no hardware. Simulated sensors implement the same `device::` interfaces
 the real drivers do, so the estimation layer cannot tell the difference.
@@ -1418,7 +1416,9 @@ airborne. Treat it as a maiden flight of an unproven aircraft, not as a routine 
 
 **Before leaving for the field**
 
-- [ ] Host suite green, including full log replay over `FL001` and `FL002`.
+- [ ] Host suite green, including `host_sim` and the log replay over `FL001`
+      (`./tests/run_tests.sh`, plus `--san`). The `FL002` logs are ground
+      recordings and are not replayed.
 - [ ] All ten phase bench checklists re-run **on the final firmware**, not just on the
       firmware of the phase that introduced them. Regressions between phases are the
       specific thing flight testing would have caught.

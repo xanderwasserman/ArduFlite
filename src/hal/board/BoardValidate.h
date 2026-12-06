@@ -186,6 +186,17 @@ constexpr bool allSensorAxesValid(const BoardDescriptor& b) noexcept
     return true;
 }
 
+/// Every oriented sensor shares one axis map, because one transform is applied.
+constexpr bool orientedSensorsShareAxes(const BoardDescriptor& b) noexcept
+{
+    const AxisMap body = bodyAxes(b);
+    for (std::uint8_t i = 0; i < b.sensorCount; ++i)
+    {
+        if (isOriented(b.sensors[i].part) && !(b.sensors[i].axes == body)) { return false; }
+    }
+    return true;
+}
+
 /// "Every fitted part has a bus and pins." Skipped for Untested boards.
 constexpr bool requiredPeripheralsPresent(const BoardDescriptor& b) noexcept
 {
@@ -234,6 +245,7 @@ constexpr bool isValidConstexpr(const BoardDescriptor& b) noexcept
         && outputCountWithinMcu(b)
         && allRolesUnique(b)
         && allSensorAxesValid(b)
+        && orientedSensorsShareAxes(b)
         && uartsValid(b)
         && requiredPeripheralsPresent(b);
 }

@@ -89,8 +89,10 @@ enum class BoardMaturity : uint8_t { Supported, Untested };
 // `axes` is the default sensor→body alignment; ConfigRegistry can override it at
 // runtime (see 03-interfaces.md §1.4). AxisMap rather than Rotation because the
 // current aircraft needs a mirrored map, which no proper rotation can express.
-// It is PER SENSOR INSTANCE, not per board: on custom hardware a discrete gyro and
-// a discrete accelerometer can be mounted at different angles.
+// It is written per sensor instance, but InertialSubsystem applies ONE transform
+// to accelerometer, gyroscope and magnetometer. So every oriented part carries the
+// same map: validate::orientedSensorsShareAxes() fails the build otherwise, and
+// bodyAxes(descriptor) is the map the firmware flies on.
 struct SensorMount {
     SensorPart part;
     BusKind    bus;

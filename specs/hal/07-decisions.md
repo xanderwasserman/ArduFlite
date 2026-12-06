@@ -627,8 +627,9 @@ per-measurement interfaces *and* the burst read *and* a clear bus-ownership stor
 the sampling task is the only caller of `sample()`.
 
 **Consequences:**
-* `AxisTransform` becomes per sensor instance, not per board — a discrete gyro and
-  a discrete accelerometer can be mounted at different angles.
+* The axis map is declared per sensor instance. `InertialSubsystem` applies one
+  transform, so the build requires every oriented part to declare the same map;
+  differently mounted parts need a transform per instance first.
 * Redundancy is a descriptor change: a second `sensors[]` entry at a different
   address. No code changes anywhere.
 * Selection/voting is a flight-layer concern (`estimation::SensorSelector`), not a
@@ -3922,8 +3923,9 @@ SCL pulses) and waits for it to finish. `i2c_new_master_bus()`, which
 `Wire.begin()` uses, does not do this, so `Esp32I2cBus::begin()` calls the reset
 straight after starting `Wire`. It reaches the controller through
 `i2cBusHandle()`, the handle accessor arduino-esp32 exposes for this purpose; the
-ESP-IDF types stay in `Esp32I2cBus.cpp`. A failure is `Status::IoError`, which
-`Board::begin()` already treats as fatal for the bus.
+ESP-IDF types stay in `Esp32I2cBus.cpp`. A failure is `Status::IoError`. `Board::begin()` then
+logs it and fits no sensors, but still starts the receiver and the outputs, so
+the aircraft can be flown in MANUAL.
 
 ## ADR-071 — Runtime recovery of sensors, and when to fly on the IMU again
 

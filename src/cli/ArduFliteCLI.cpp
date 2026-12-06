@@ -89,8 +89,11 @@ void ArduFliteCLI::cliTask(void* parameters) {
             }
 
             if (ConsoleHandover handover = pendingConsoleHandover()) {
-                handover();
-                return;
+                if (handover()) { return; }
+                // MAVLink could not start, and cannot be retried: keep the
+                // console, and stop treating ground-station bytes as a request.
+                setConsoleHandover(nullptr, nullptr);
+                LOG_ERR("MAVLink failed to start - the console stays with the CLI.");
             }
         }
         // Short delay to yield.

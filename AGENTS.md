@@ -63,6 +63,10 @@ ArduFlite follows a strict layered architecture. Respect these boundaries:
    - **Sensor decimation is derived from the sensor**, via `nativeRate_hz()` on
      `device::Measurement` — never configured beside it. Two numbers disagreed
      once and inflated climb rate by 3.3x (ADR-046).
+   - **One axis map per board.** `InertialSubsystem` applies one transform, so
+     every oriented sensor in a descriptor declares the same `AxisMap`; the build
+     fails otherwise. The firmware flies on `board::bodyAxes(descriptor)` —
+     never write an axis map in application code.
    - The IMU task remains the **sole owner of the I2C bus**. Do not add a second
      task sharing it; that reintroduces the priority inversion and the "sensor
      mutex busy" skips. `check_layering.sh` fails on any `baroTask`.

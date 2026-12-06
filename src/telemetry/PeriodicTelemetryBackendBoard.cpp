@@ -17,7 +17,7 @@
 #include "src/hal/board/Board.h"
 #include "src/utils/Logging.h"
 
-void PeriodicTelemetryBackend::begin()
+bool PeriodicTelemetryBackend::begin()
 {
     auto& board = arduflite::board::Board::instance();
 
@@ -25,8 +25,8 @@ void PeriodicTelemetryBackend::begin()
     if (!mutex)
     {
         LOG_ERR("%s: no mutex available — backend disabled", taskName());
-        return;
+        return false;
     }
 
-    (void)beginWith(mutex.value(), board.scheduler());
+    return beginWith(mutex.value(), board.scheduler());
 }

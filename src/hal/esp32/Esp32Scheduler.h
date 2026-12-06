@@ -43,7 +43,10 @@ public:
 class Esp32Scheduler final : public Scheduler
 {
 public:
-    static constexpr std::uint8_t kMaxTasks = 12;
+    /// Every task the firmware can start, with headroom: slots are never
+    /// reused. A full build with the MAVLink UART runs 13 once a ground
+    /// station takes the USB console.
+    static constexpr std::uint8_t kMaxTasks = 16;
 
     Result<Task*> spawn(const TaskConfig& cfg, void (*entry)(void*), void* arg) override;
 

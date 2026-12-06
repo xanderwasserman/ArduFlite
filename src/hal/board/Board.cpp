@@ -96,22 +96,36 @@ Status Board::begin()
     }
 
     // ── Tier 0 ──────────────────────────────────────────────────────────────
-    // A bus failing to come up IS fatal, unlike a missing sensor: nothing
-    // downstream can degrade gracefully around a dead I2C controller.
+    // Each peripheral comes up independently. A failure is logged and
+    // returned, but never stops the bring-up of anything else: a dead sensor
+    // bus leaves the aircraft without sensors, and the flight layer falls back
+    // to MANUAL, but the receiver and the servos must still work, because they
+    // are what the pilot flies MANUAL with.
+    Status result = Status::Ok;
+    const auto note = [&result](Status status) {
+        if (result == Status::Ok) { result = status; }
+    };
+
     // The console comes up first: everything below logs, and a log line
-    // emitted before the port is open is simply lost.
-    // Deliberately NOT fatal. Today Esp32Console::begin() cannot fail, but if a
-    // future console could, losing it must not ground the aircraft — an
-    // aircraft that flies without a diagnostic port is fine; one that refuses
-    // to boot because it has no console is not. There is also nowhere to report
-    // this failure to, by definition.
+    // emitted before the port is open is simply lost. Its result is not even
+    // reported: there is nowhere to report it to.
     (void)s.console.begin(115200);
 
-    ARDUFLITE_TRY(s.sensorBus.begin(kBoard.sensorBus.clock_hz));
+    const Status busStatus = s.sensorBus.begin(kBoard.sensorBus.clock_hz);
+    if (busStatus != Status::Ok)
+    {
+        LOG_ERR("[Board] sensor bus failed to start (%s) - no sensors", toString(busStatus));
+        note(busStatus);
+    }
 
     if (kBoard.rcLink != RcPart::None && kBoard.rcUart.rx != kNoPin)
     {
-        ARDUFLITE_TRY(s.rcUart.begin(kBoard.rcUart.baud, kBoard.rcUart.invertRx));
+        if (const Status st = s.rcUart.begin(kBoard.rcUart.baud, kBoard.rcUart.invertRx);
+            st != Status::Ok)
+        {
+            LOG_ERR("[Board] RC UART failed to start (%s)", toString(st));
+            note(st);
+        }
     }
 
     // PWM outputs are bound here but deliberately NOT attached: Phase 3 owns the
@@ -130,14 +144,16 @@ Status Board::begin()
         for (std::uint8_t i = 0; i < bank.outputCount; ++i)
         {
             const Pin pin = bank.outputs[i].pin;
-            if (pin == kNoPin)                    { continue; }
-            if (s.pwmCount >= s.pwm.size())       { break; }
-            s.pwm[s.pwmCount].bind(pin);
+            if (pin == kNoPin) { continue; }
+
+            const std::size_t slot = std::size_t{ b } * ActuatorBankDesc::kMaxPerBank + i;
+            s.pwm[slot].bind(pin);
+            s.pwmBound[slot] = true;
             ++s.pwmCount;
         }
     }
 
-    ARDUFLITE_TRY(beginSensors());
+    if (busStatus == Status::Ok) { note(beginSensors()); }
 
     if (kBoard.statusLed.pin != kNoPin && kBoard.statusLed.pixelCount > 0)
     {
@@ -155,11 +171,15 @@ Status Board::begin()
     if (kBoard.userButton.pin != kNoPin)
     {
         s.userButton.bind(kBoard.userButton.pin);
-        ARDUFLITE_TRY(s.userButton.setMode(kBoard.userButton.mode));
+        if (const Status st = s.userButton.setMode(kBoard.userButton.mode); st != Status::Ok)
+        {
+            LOG_ERR("[Board] user button pin failed to configure (%s)", toString(st));
+            note(st);
+        }
     }
 
     _started = true;
-    return Status::Ok;
+    return result;
 }
 
 /**
@@ -479,11 +499,15 @@ Result<hal::Mutex*> Board::allocMutex() noexcept
 
 std::uint8_t Board::pwmOutputCount() const noexcept { return g_storage.pwmCount; }
 
-hal::PwmOut* Board::pwmOutput(std::uint8_t index) noexcept
+hal::PwmOut* Board::pwmOutput(std::uint8_t bank, std::uint8_t output) noexcept
 {
+    if (bank >= BoardDescriptor::kMaxBanks || output >= ActuatorBankDesc::kMaxPerBank)
+    {
+        return nullptr;
+    }
     BoardStorage& s = storage();
-    if (index >= s.pwmCount) { return nullptr; }
-    return &s.pwm[index];
+    const std::size_t slot = std::size_t{ bank } * ActuatorBankDesc::kMaxPerBank + output;
+    return s.pwmBound[slot] ? &s.pwm[slot] : nullptr;
 }
 
 // ── Boot inventory ──────────────────────────────────────────────────────────

@@ -791,9 +791,10 @@ with hysteresis so a marginal sensor cannot flap. Phase 2 ships the trivial vers
 without touching a single interface. The important property is that the interfaces
 **do not preclude it** — which single-pointer accessors would.
 
-Each sensor also carries its own `AxisTransform` (§1.4), because on custom hardware
-a discrete gyro and a discrete accelerometer can be mounted at different angles.
-The board descriptor gives one per sensor instance, not one per board.
+The board descriptor writes an `AxisMap` (§1.4) on each sensor instance, but
+`InertialSubsystem` applies one transform to every oriented reading. A board whose
+oriented parts disagree fails the build (`orientedSensorsShareAxes`), and the map
+flown is `bodyAxes(descriptor)`.
 
 ### 3.2 RC input
 
@@ -949,10 +950,16 @@ public:
     //   DShot:   emits the frame burst.
     virtual CommitResult commit() = 0;
 
-    // Applies each channel's FailsafeAction. Safe to call from ANY task — the
-    // failsafe path, CommandSystem and the CLI all need it. Latching channels are
-    // never actuated by this.
+    // Applies each channel's FailsafeAction and latches the bank, so commit()
+    // drives nothing until enable(). Safe to call from ANY task — the failsafe
+    // path, CommandSystem and the CLI all need it. Latching channels are never
+    // actuated by this.
     virtual Status disable() = 0;
+
+    // Clears the latch. Each channel resumes from its failsafe position under its
+    // slew limit, so the time spent disabled never counts as slew already done.
+    // Safe from ANY task; called on arming.
+    virtual Status enable() = 0;
 
     // The rate this transport wants to be committed at. PWM 50-333 Hz, DShot up to
     // 32 kHz, CANopen whatever the PDO budget allows. Symmetric with
@@ -972,7 +979,7 @@ public:
 |---|---|---|
 | Is | one output | one **transport's** outputs |
 | Flight code holds | `Actuator&`, by name | nothing, per tick |
-| Operations | `stage()`, `state()`, `readFeedback()` | `commit()`, `disable()`, `begin()` |
+| Operations | `stage()`, `state()`, `readFeedback()` | `commit()`, `disable()`, `enable()`, `begin()` |
 | Exists because | an output must be nameable, typed and individually fed back | commit and disable are **batched bus operations** |
 
 **The bank is not an arbitrary collection — it is a transport group.** That is the
@@ -1018,12 +1025,12 @@ Three concrete wins over the index-based bank:
 free-threaded:
 
 > `stage()`, `commit()`, `begin()` are **single-writer** — the control loop only.
-> `disable()` is the **one method callable from any task** and must remain so: a
+> `disable()` and `enable()` are callable from any task and must remain so: a
 > disarm that has to wait for a lock is not a disarm.
 
 `disable()` is an atomic latch plus a direct hardware-idle path, so it never
 interleaves destructively with an in-flight `commit()`: once latched, `commit()`
-becomes a no-op until re-armed.
+becomes a no-op until `enable()`, which arming calls.
 
 #### Where the transport-specific settings went
 
@@ -1078,6 +1085,7 @@ public:
     // Disables EVERY bank unconditionally, even if an earlier one errors.
     // A partial disarm is worse than a failed one.
     Status disable() override;
+    Status enable() override;
 
     // Slowest sub-bank wins: committing faster than the slowest transport wants
     // gains nothing and costs bus bandwidth.
@@ -1283,7 +1291,7 @@ struct ImuState {
     bool        magnetometerFused;  // did THIS tick fuse a heading reference?
     Quaternion  orientation;
     EulerAngles euler_deg;
-    float       altitude_m;      // above the calibrated ground reference
+    float       altitude_m;      // above the ground reference captured at boot
     float       climbRate_mps;
     MotionSignals motion;        // launchDetected / stableDetected
     SelectionState selection;    // WHICH sensor instance produced this — see below

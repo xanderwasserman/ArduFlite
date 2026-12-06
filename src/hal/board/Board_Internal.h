@@ -57,8 +57,12 @@ struct BoardStorage
     hal::esp32::Esp32Uart telemetryUart{ kBoard.telemetryUart.port, kBoard.telemetryUart.rx,
                                          kBoard.telemetryUart.tx };
 
-    std::array<hal::esp32::Esp32PwmOut, BoardDescriptor::kMaxBanks *
-                                        ActuatorBankDesc::kMaxPerBank> pwm{};
+    /// One slot per descriptor position, bank * kMaxPerBank + output, so an
+    /// output is found by where it is declared and never by a running count.
+    static constexpr std::size_t kPwmSlots =
+        BoardDescriptor::kMaxBanks * ActuatorBankDesc::kMaxPerBank;
+    std::array<hal::esp32::Esp32PwmOut, kPwmSlots> pwm{};
+    std::array<bool, kPwmSlots>                    pwmBound{};
     std::uint8_t pwmCount = 0;
 
     hal::esp32::Esp32GpioPin userButton{};

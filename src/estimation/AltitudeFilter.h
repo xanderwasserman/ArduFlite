@@ -12,9 +12,16 @@
  * that updates at ~15 Hz would make the EMA's real cutoff depend on how many
  * ticks happen to fall between conversions, so the alpha would no longer mean
  * what it says.
+ *
+ * Altitude is above the ground: until a reference pressure is set, the first
+ * kGroundSamples good readings are averaged and become it. The aircraft is on
+ * the ground at boot, so that is the take-off point, and altitude reads zero
+ * until it is captured.
  */
 #ifndef ARDUFLITE_ESTIMATION_ALTITUDE_FILTER_H
 #define ARDUFLITE_ESTIMATION_ALTITUDE_FILTER_H
+
+#include <cstdint>
 
 #include "src/hal/core/Vec3.h"
 
@@ -23,11 +30,22 @@ namespace arduflite::estimation {
 class AltitudeFilter
 {
 public:
+    /// Readings averaged into the ground reference when none has been set.
+    static constexpr std::uint16_t kGroundSamples = 32;
+
     void setAlpha(float alpha) { _alpha = alpha; }
 
     /// Ground-level reference, in hPa. Altitude is measured against this.
-    void setReferencePressure_hpa(float hpa) { _referencePressure_hpa = hpa; }
+    /// Setting it replaces any captured one, and ends a capture in progress.
+    void setReferencePressure_hpa(float hpa)
+    {
+        _referencePressure_hpa = hpa;
+        _hasReference          = true;
+    }
     [[nodiscard]] float referencePressure_hpa() const { return _referencePressure_hpa; }
+
+    /// False while the ground reference is still being captured.
+    [[nodiscard]] bool hasReference() const { return _hasReference; }
 
     /**
      * @brief Convert a pressure reading to altitude above the reference.
@@ -70,8 +88,15 @@ public:
     [[nodiscard]] bool seeded() const { return _seeded; }
 
 private:
-    float _referencePressure_hpa = 1013.25f;
+    /// Consume one reading toward the ground reference.
+    void captureGround(float pressure_hpa);
+
+    float _referencePressure_hpa = 1013.25f;   ///< ISA sea level until captured
     float _alpha                 = 1.0f;
+    bool  _hasReference          = false;
+
+    float         _groundSum_hpa = 0.0f;
+    std::uint16_t _groundCount   = 0;
 
     float _filtered_m     = 0.0f;
     float _lastFiltered_m = 0.0f;

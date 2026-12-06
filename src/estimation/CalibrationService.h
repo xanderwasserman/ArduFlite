@@ -94,6 +94,12 @@ public:
         float expectedGravity_g  = 1.0f;
         float gravityTolerance_g = 0.15f;
         float gyroBiasMax_dps    = 5.0f;
+
+        /// What a perfect accelerometer reads at rest and level, in SENSOR
+        /// axes: body +Z expressed through the mounting. The offsets are
+        /// sensor-frame, so this is what is subtracted to leave only the bias.
+        /// InertialSubsystem::configure() derives it from the axis map.
+        Vec3f levelGravity_g{ 0.0f, 0.0f, 1.0f };
     };
 
     CalibrationService() = default;

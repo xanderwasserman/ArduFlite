@@ -49,7 +49,12 @@ void InertialSubsystem::configure(const Config& config)
     _config    = config;
     _transform = AxisTransform{ config.axes };
     _motion    = MotionDetector{ config.motion };
-    _calibration.configure(config.calibration);
+
+    // Offsets are sensor-frame (ADR-033), so the gravity a level calibration
+    // removes is body +Z seen through this mounting, not always sensor +Z.
+    CalibrationService::Config calibration = config.calibration;
+    calibration.levelGravity_g = _transform.toSensorFrame(Vec3f{ 0.0f, 0.0f, 1.0f });
+    _calibration.configure(calibration);
 
     _accelFilter.setAlpha(config.accelAlpha);
     _gyroFilter.setAlpha(config.gyroAlpha);

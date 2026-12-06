@@ -43,8 +43,10 @@ public:
      */
     void publish(const TelemetryData& telemData);
 
-    /// Allocate the mutex, run onBegin(), spawn the task. Idempotent.
-    void begin();
+    /// Allocate the mutex, run onBegin(), spawn the task. One-shot: a second
+    /// call does nothing and returns false.
+    /// @return true when the task is running. Failures are already logged.
+    bool begin();
 
     virtual ~PeriodicTelemetryBackend();
 

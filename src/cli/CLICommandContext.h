@@ -28,12 +28,14 @@ ArduFliteFlashTelemetry* getCliFlashTelemetry();
 bool rejectUnsafeGroundCommand(const char* action);
 
 /// Hands the console to MAVLink. Run by the CLI task after it stops reading.
-using ConsoleHandover = void (*)();
+/// False when MAVLink could not start: the console is then left with the CLI.
+using ConsoleHandover = bool (*)();
 
 /// Fed each console byte; true when it completes a valid MAVLink frame, i.e. a
 /// ground station is talking on this port.
 using ConsoleMavlinkDetector = bool (*)(std::uint8_t byte);
 
+/// Pass nullptrs to withdraw the handover, e.g. after it failed.
 void setConsoleHandover(ConsoleHandover handover, ConsoleMavlinkDetector detector);
 
 bool consoleCarriesMavlink(std::uint8_t byte);

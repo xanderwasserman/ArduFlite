@@ -37,7 +37,14 @@ struct ChannelMap
     ChannelShape    shape    = ChannelShape::Unused;
     float           thrLow   = 0.33f;   ///< TriState only
     float           thrHigh  = 0.66f;   ///< TriState only
-    ChannelCallback callback = nullptr; ///< invoked on CHANGE only
+    ChannelCallback callback = nullptr; ///< invoked on the first frame, then on change
+
+    /// The first frame seeds this channel without firing, so it acts only once
+    /// moved. For channels that START something (arm, mission): a switch left
+    /// on at power-up must not look like a fresh toggle. Leave it false for a
+    /// channel that is a STATE (mode, throttle cut, sticks), so the aircraft
+    /// begins in the position the transmitter shows.
+    bool            requireToggle = false;
 };
 
 /**
@@ -54,7 +61,8 @@ public:
 
     void configure(std::uint8_t idx, const ChannelMap& map);
 
-    /// Apply a frame, firing callbacks for channels whose value changed.
+    /// Apply a frame, firing callbacks for channels whose value changed. The
+    /// first frame fires every channel except those with requireToggle.
     void apply(const device::RcFrame& frame);
 
     /// Shape one microsecond value. Static and pure, so it is trivially testable.

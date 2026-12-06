@@ -54,6 +54,11 @@ public:
     /// Apply this channel's FailsafeAction. Latching channels are never actuated.
     void applyFailsafe();
 
+    /// Restart slew timing after the bank was disabled, so the first flush
+    /// measures no elapsed time and the output slews away from its failsafe
+    /// position instead of jumping. Called by the bank, from commit().
+    void resume() { _slewSeeded = false; }
+
     [[nodiscard]] std::uint16_t toPulseUs(float normalised) const;
 
 private:
@@ -88,6 +93,7 @@ public:
 
     device::CommitResult commit() override;
     Status               disable() override;
+    Status               enable() override;
 
     [[nodiscard]] std::uint16_t nativeRate_hz() const override { return _frameHz; }
     [[nodiscard]] const char*   transport()     const override { return "PWM"; }
@@ -102,9 +108,14 @@ private:
     std::uint8_t                                _count   = 0;
     std::uint16_t                               _frameHz = 50;
 
-    /// Latched by disable() from any task; checked by commit(), which becomes a
-    /// no-op until re-armed. A disarm that has to wait for a lock is not a disarm.
+    /// Latched by disable() and cleared by enable(), from any task; checked by
+    /// commit(), which is a no-op while it is set. A disarm that has to wait for
+    /// a lock is not a disarm.
     std::atomic<bool> _disabled{ false };
+
+    /// Whether the previous commit() found the bank disabled. Touched only by
+    /// commit(), so the channels' slew state stays single-writer.
+    bool _skippedLastCommit = false;
 };
 
 } // namespace arduflite::drivers

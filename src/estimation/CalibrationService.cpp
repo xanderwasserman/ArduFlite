@@ -151,10 +151,10 @@ void CalibrationService::service(const Vec3f& accel_g, const Vec3f& gyro_dps, bo
     }
     else
     {
-        // Accelerometer: X and Y should read zero when level, Z should read +1 g.
-        // Subtracting gravity from Z is what makes this an OFFSET rather than a
-        // measurement — get it wrong and the aircraft believes it is in freefall
-        // while sitting on the bench.
+        // Accelerometer: at rest and level it should read gravity alone, along
+        // whichever sensor axis is mounted as body +Z. Subtracting that is what
+        // makes this an OFFSET rather than a measurement — get it wrong and the
+        // aircraft believes it is in freefall while sitting on the bench.
         const Vec3f meanAccel_g{ _accelSum.x * inverse, _accelSum.y * inverse, _accelSum.z * inverse };
 
         // Gyroscope: every axis should read zero at rest, so the average IS the bias.
@@ -166,7 +166,9 @@ void CalibrationService::service(const Vec3f& accel_g, const Vec3f& gyro_dps, bo
             return;
         }
 
-        _offsets.accel_g  = Vec3f{ meanAccel_g.x, meanAccel_g.y, meanAccel_g.z - 1.0f };
+        const Vec3f& level = _config.levelGravity_g;
+        _offsets.accel_g  = Vec3f{ meanAccel_g.x - level.x, meanAccel_g.y - level.y,
+                                   meanAccel_g.z - level.z };
         _offsets.gyro_dps = meanGyro_dps;
     }
 

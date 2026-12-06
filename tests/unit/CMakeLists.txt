@@ -56,6 +56,7 @@ set(SOURCES_UNDER_TEST
     ${ROOT}/src/hal/drivers/mag/Bmm350.cpp
     ${ROOT}/src/hal/drivers/imu/Mpu6500.cpp
     ${ROOT}/src/hal/drivers/rc/CrsfParser.cpp
+    ${ROOT}/src/hal/drivers/out/PwmActuatorBank.cpp
     ${ROOT}/src/input/RcMapper.cpp
     ${ROOT}/src/controller/pid.cpp
     ${ROOT}/src/orientation/FliteQuaternion.cpp
@@ -114,6 +115,8 @@ add_executable(unit_tests
     test_mavlink_endpoint.cpp
     # ── Runtime sensor recovery ──────────────────────────────────────────────
     test_sensor_recovery.cpp
+    # ── Actuators ────────────────────────────────────────────────────────────
+    test_pwm_actuator_bank.cpp
 )
 
 find_package(Threads REQUIRED)

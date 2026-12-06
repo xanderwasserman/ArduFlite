@@ -201,18 +201,23 @@ device::CommitResult PwmActuatorBank::commit()
 {
     device::CommitResult r{};
 
-    // Once disable() has latched, commit() is a no-op until re-armed. This is
+    // Once disable() has latched, commit() is a no-op until enable(). This is
     // what stops a control loop from re-driving surfaces after a disarm.
     if (_disabled.load(std::memory_order_acquire))
     {
+        _skippedLastCommit = true;
         r.status    = Status::NotInitialised;
         r.staleMask = (_count >= 32) ? 0xFFFFFFFFu
                                      : ((1u << _count) - 1u);
         return r;
     }
 
+    const bool resuming = _skippedLastCommit;
+    _skippedLastCommit  = false;
+
     for (std::uint8_t i = 0; i < _count; ++i)
     {
+        if (resuming) { _channels[i].resume(); }
         _channels[i].flush();
         ++r.committedCount;
     }
@@ -230,6 +235,12 @@ Status PwmActuatorBank::disable()
     {
         _channels[i].applyFailsafe();
     }
+    return Status::Ok;
+}
+
+Status PwmActuatorBank::enable()
+{
+    _disabled.store(false, std::memory_order_release);
     return Status::Ok;
 }
 

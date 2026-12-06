@@ -70,8 +70,9 @@ bool rejectUnsafeGroundCommand(const char* action)
 
 void setConsoleHandover(ConsoleHandover handover, ConsoleMavlinkDetector detector)
 {
-    consoleHandover = handover;
-    mavlinkDetector = detector;
+    consoleHandover   = handover;
+    mavlinkDetector   = detector;
+    handoverRequested = false;
 }
 
 bool consoleCarriesMavlink(std::uint8_t byte)

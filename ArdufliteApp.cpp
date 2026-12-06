@@ -223,15 +223,35 @@ static uint8_t buildActuatorConfig(arduflite::board::Board& board,
         for (uint8_t i = 0; i < bank.outputCount && n < 8; ++i)
         {
             const char* role = bank.outputs[i].role;
-            arduflite::hal::PwmOut* pin = board.pwmOutput(n);
-            if (pin == nullptr) { break; }
+
+            // The pin is looked up by where the output is declared, and the
+            // role is resolved before anything is written: a skipped output
+            // must not hand its pin to the next one.
+            arduflite::hal::PwmOut* pin = board.pwmOutput(b, i);
+            if (pin == nullptr)
+            {
+                LOG_WARN("Actuator '%s' has no PWM pin - not driven.", role);
+                continue;
+            }
+
+            const bool isThrottle = std::string_view{ role } == "throttle";
+            const RoleKeys* k = nullptr;
+            for (const auto& kk : kKeys)
+            {
+                if (std::string_view{ kk.role } == role) { k = &kk; break; }
+            }
+            if (!isThrottle && k == nullptr)
+            {
+                LOG_ERR("Actuator role '%s' is not one the firmware drives - not driven.", role);
+                continue;
+            }
 
             pins[n]  = pin;
             cfgs[n]  = {};
             cfgs[n].role = role;
             cfgs[n].kind = bank.outputs[i].kind;
 
-            if (std::string_view{ role } == "throttle")
+            if (isThrottle)
             {
                 tuning[n] = { static_cast<uint16_t>(reg.get<int32_t>(CONFIG_KEY_SERVO_THR_MIN_US)),
                               static_cast<uint16_t>(reg.get<int32_t>(CONFIG_KEY_SERVO_THR_MIN_US)),
@@ -246,13 +266,6 @@ static uint8_t buildActuatorConfig(arduflite::board::Board& board,
             }
             else
             {
-                const RoleKeys* k = nullptr;
-                for (const auto& kk : kKeys)
-                {
-                    if (std::string_view{ kk.role } == role) { k = &kk; break; }
-                }
-                if (k == nullptr) { continue; }
-
                 const int32_t minUs   = reg.get<int32_t>(k->minUs);
                 const int32_t maxUs   = reg.get<int32_t>(k->maxUs);
                 const int32_t neutral = reg.get<int32_t>(k->neutralDeg);
@@ -375,14 +388,17 @@ static bool detectGroundStation(std::uint8_t byte)
     return g_consoleFrames.feed(byte) != nullptr;
 }
 
-/// Run by the CLI task once it has stopped reading the console.
-static void handConsoleToMavlink()
+/// Run by the CLI task once it has stopped reading the console. The endpoint
+/// starts before the console is released, so a failure leaves the CLI usable.
+static bool handConsoleToMavlink()
 {
     arduflite::board::Board::instance().console().flushOutput();
+    if (!g_mavlinkUsb.begin()) { return false; }
+
     g_logRouter->releaseConsole();
     g_logRouter->attach(arduflite::mavlink::MavlinkLogRouter::Port::Usb, g_usbStatusText, LogLevel::Info);
-    g_mavlinkUsb.begin();
     g_mavlinkUsbStarted.store(true, std::memory_order_release);
+    return true;
 }
 
 /// Make the console ready to hand over to MAVLink, and start the telemetry UART
@@ -463,6 +479,19 @@ void arduflite_init()
             LOG_ERR("HAL Board::begin() failed: %s", arduflite::toString(boardStatus));
         }
         arduflite::board::Board::instance().logInventory();
+    }
+
+    // The registry is locked from here on, before any task that reaches it —
+    // the config task, the web server, the CLI — exists. Until now it ran
+    // unlocked, which was correct: only static-init registration had run.
+    {
+        auto registryMutex = arduflite::board::Board::instance().allocMutex();
+        if (!registryMutex)
+        {
+            LOG_ERR("FATAL: ConfigRegistry mutex allocation failed — raise kMutexPoolSize.");
+            ESP.restart();
+        }
+        ConfigRegistry::instance().setMutex(registryMutex.value());
     }
 
     if (watchdogRecovery) {
@@ -553,7 +582,7 @@ void arduflite_init()
     // ─────────────────────────────────────────────────────────────────
     // Inject HAL services into the controller
     // ─────────────────────────────────────────────────────────────────
-    // Three mutexes come from the Board's fixed pool. A failure here means the
+    // These mutexes come from the Board's fixed pool. A failure here means the
     // pool is too small — a compile-time-fixable bug, not a runtime condition —
     // so it is fatal rather than degraded.
     {
@@ -569,9 +598,8 @@ void arduflite_init()
         auto m4 = board.allocMutex();
         auto m5 = board.allocMutex();
         auto m6 = board.allocMutex();
-        auto m7 = board.allocMutex();   // ConfigRegistry
 
-        if (!m1 || !m2 || !m3 || !m4 || !m5 || !m6 || !m7)
+        if (!m1 || !m2 || !m3 || !m4 || !m5 || !m6)
         {
             LOG_ERR("FATAL: controller mutex allocation failed — raise kMutexPoolSize.");
             ESP.restart();
@@ -580,11 +608,6 @@ void arduflite_init()
         attitudeController.setMutex(m4.value());
         rateController.setMutex(m5.value());
         g_mixerConfigMutex = m6.value();
-
-        // Until now the registry ran unlocked, which was correct — the only
-        // callers were static-init registrations, on one thread. From here on
-        // the CLI, web server and config task all reach it.
-        ConfigRegistry::instance().setMutex(m7.value());
 
         ArduFliteController::Platform plat{};
         plat.clock           = &board.clock();
@@ -643,13 +666,8 @@ void arduflite_init()
         imuConfig.calibration.gravityTolerance_g = config.get<float>(CONFIG_KEY_IMU_GRAVITY_TOL_G);
         imuConfig.calibration.gyroBiasMax_dps    = config.get<float>(CONFIG_KEY_IMU_GYRO_BIAS_MAX_DPS);
 
-        // How the IMU is physically mounted: accelY, gyroX and gyroZ negated,
-        // i.e. the map {+X, -Y, +Z}. A REFLECTION, determinant -1 — which is why
-        // the gyroscope goes through applyAngularRate() and the accelerometer
-        // through applyMeasurement() (§00 2.3).
-        imuConfig.axes = arduflite::AxisMap{ arduflite::SignedAxis::PlusX,
-                                             arduflite::SignedAxis::MinusY,
-                                             arduflite::SignedAxis::PlusZ };
+        // How the sensors are mounted is board data: the descriptor's map.
+        imuConfig.axes = arduflite::board::bodyAxes(board.descriptor());
 
         myIMU.configure(imuConfig);
         g_estimator.begin(static_cast<float>(imuConfig.taskRate_hz));
@@ -776,8 +794,8 @@ void arduflite_init()
         g_rcMapper.configure(1, { ChannelShape::DualThrow,   0, 0, CRSFCallbacks::onPitch });
         g_rcMapper.configure(2, { ChannelShape::SingleThrow, 0, 0, CRSFCallbacks::onThrottle });
         g_rcMapper.configure(3, { ChannelShape::DualThrow,   0, 0, CRSFCallbacks::onYaw });
-        g_rcMapper.configure(4, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onArm });
-        g_rcMapper.configure(5, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onActivateMission });
+        g_rcMapper.configure(4, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onArm, true });
+        g_rcMapper.configure(5, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onActivateMission, true });
         g_rcMapper.configure(6, { ChannelShape::TriState, triLow, triHigh,
                                   CRSFCallbacks::onModeSwitch });
         g_rcMapper.configure(7, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onThrottleCut });

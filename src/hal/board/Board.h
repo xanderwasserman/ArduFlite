@@ -48,8 +48,9 @@ public:
     static Board& instance() noexcept;
 
     /// Construct and start Tier 0. Idempotent.
-    /// A failure here means a bus did not come up — that is fatal in a way a
-    /// missing sensor is not.
+    /// Every peripheral is brought up independently: a failure is logged, the
+    /// first one is returned, and everything else still starts. A sensor bus
+    /// that fails leaves no sensors, never a board without RC or servos.
     Status begin();
 
     [[nodiscard]] bool started() const noexcept { return _started; }
@@ -70,9 +71,10 @@ public:
     /// started by begin(): its baud is runtime configuration (mav.uart.baud).
     [[nodiscard]] hal::Uart*      telemetryUart() noexcept;
 
-    /// PWM outputs in board-descriptor order. Phase 3 wires these to an
-    /// ActuatorBank; nothing consumes them yet.
-    [[nodiscard]] hal::PwmOut* pwmOutput(std::uint8_t index) noexcept;
+    /// The PWM output declared as `actuatorBanks[bank].outputs[output]`, or
+    /// nullptr when that position has no pin or is not a PWM/DShot bank.
+    /// Addressed by declaration, so skipped entries cannot shift the others.
+    [[nodiscard]] hal::PwmOut* pwmOutput(std::uint8_t bank, std::uint8_t output) noexcept;
     [[nodiscard]] std::uint8_t pwmOutputCount() const noexcept;
 
     [[nodiscard]] hal::GpioPin& userButton() noexcept;

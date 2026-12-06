@@ -34,9 +34,10 @@ using arduflite::hal::host::RecordingScheduler;
  * explicit platform services, and a test that reached for begin() would
  * otherwise silently start nothing and then assert on the result.
  */
-void PeriodicTelemetryBackend::begin()
+bool PeriodicTelemetryBackend::begin()
 {
     ADD_FAILURE() << "begin() needs a board; host tests must call beginWith()";
+    return false;
 }
 
 namespace {

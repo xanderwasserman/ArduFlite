@@ -216,21 +216,33 @@ protected:
     void SetUp() override { g_calls = 0; g_lastCh = 0xFF; g_lastVal = 0.0f; }
 };
 
-TEST_F(RcMapperCallbacks, FirstFrameSeedsWithoutFiring)
+TEST_F(RcMapperCallbacks, FirstFrameSeedsAToggleChannelWithoutFiring)
 {
     // A switch already ON at power-up must not look like a fresh toggle —
     // otherwise booting with the arm switch up would fire onArm immediately.
     RcMapper m;
-    m.configure(4, { ChannelShape::Boolean, 0.33f, 0.66f, recordCb });
+    m.configure(4, { ChannelShape::Boolean, 0.33f, 0.66f, recordCb, true });
 
     m.apply(frameWith(4, 2000));
     EXPECT_EQ(g_calls, 0) << "first frame must seed, not fire";
 }
 
+TEST_F(RcMapperCallbacks, FirstFrameAppliesAStateChannel)
+{
+    // The mode switch is a state: the aircraft must start in the mode the
+    // transmitter shows, not wait for the switch to move.
+    RcMapper m;
+    m.configure(6, { ChannelShape::TriState, 0.33f, 0.66f, recordCb });
+
+    m.apply(frameWith(6, 2000));
+    EXPECT_EQ(g_calls, 1);
+    EXPECT_FLOAT_EQ(g_lastVal, 1.0f);
+}
+
 TEST_F(RcMapperCallbacks, FiresOnChangeOnly)
 {
     RcMapper m;
-    m.configure(4, { ChannelShape::Boolean, 0.33f, 0.66f, recordCb });
+    m.configure(4, { ChannelShape::Boolean, 0.33f, 0.66f, recordCb, true });
 
     m.apply(frameWith(4, 1000));   // seed
     m.apply(frameWith(4, 2000));   // change -> fire

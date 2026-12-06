@@ -40,6 +40,8 @@ static_assert(arduflite::board::validate::allRolesUnique(arduflite::board::kBoar
               "Board descriptor: two outputs claim the same role - byRole() would be ambiguous");
 static_assert(arduflite::board::validate::allSensorAxesValid(arduflite::board::kBoard),
               "Board descriptor: a sensor axis map is not a valid permutation");
+static_assert(arduflite::board::validate::orientedSensorsShareAxes(arduflite::board::kBoard),
+              "Board descriptor: oriented sensors carry different axis maps, but one transform is applied");
 static_assert(arduflite::board::validate::requiredPeripheralsPresent(arduflite::board::kBoard),
               "Board descriptor: a fitted part has no bus or pins assigned");
 static_assert(arduflite::board::validate::isValid(arduflite::board::kBoard),

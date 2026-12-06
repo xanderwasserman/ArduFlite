@@ -30,6 +30,9 @@ ArduFlite is a highly modular and real-time flight control framework designed fo
 - **RcMapper**  
   - Channel-to-role mapping and stick shaping, held outside the driver: the
     protocol decoder never calls a flight-layer callback directly.
+  - The first frame applies the mode switch, throttle cut and sticks, so the
+    aircraft starts as the transmitter shows. Arm and mission start act only
+    when toggled: a switch left on at power-up does nothing.
 - **Failsafe**  
   - On link loss: throttle cut, forced ATTITUDE_MODE, and a configured bank and
     pitch for a contained spiral descent. The three are one action — a partial
@@ -43,9 +46,9 @@ ArduFlite is a highly modular and real-time flight control framework designed fo
     seqlock — readers never take a lock.
   - Attitude fusion sits behind an interface (`estimation::MadgwickEstimator`),
     so the filter can be swapped without touching the sampling loop.
+  - Altitude is measured from the launch site: the first 32 good barometer
+    readings after boot are averaged into the ground reference pressure.
 - **CalibrationService**  
-  - Barometric calibration captures ground-level reference pressure in situ, so
-    altitude is measured from the launch site.
   - Runs for 10 seconds and requires at least 100 samples: a run that managed
     one reading during a bus fault is rejected rather than stored.
   - Accumulates inside the sampling task, which keeps ticking and feeding the

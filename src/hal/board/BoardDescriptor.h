@@ -69,8 +69,10 @@ enum class SensorPart : std::uint8_t
 
 enum class BusKind : std::uint8_t { None, I2c, Spi, Uart };
 
-/// `axes` is PER SENSOR INSTANCE, not per board: on custom hardware a discrete
-/// gyro and a discrete accelerometer can be mounted at different angles.
+/// `axes` is written per sensor instance, but the inertial subsystem applies
+/// ONE transform to the accelerometer, gyroscope and magnetometer alike. So
+/// every oriented part on a board must carry the same map; BoardValidate
+/// rejects a board where they differ, and bodyAxes() is the map that is used.
 struct SensorMount
 {
     SensorPart   part    = SensorPart::None;
@@ -131,6 +133,32 @@ struct BoardDescriptor
     GpioDesc userButton{};
     LedDesc  statusLed{};
 };
+
+/// True for a part whose readings have a direction, so its mount's `axes` apply.
+constexpr bool isOriented(SensorPart part) noexcept
+{
+    switch (part)
+    {
+        case SensorPart::Mpu6500:
+        case SensorPart::Mpu9250:
+        case SensorPart::Bmi323:
+        case SensorPart::Bmm350:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/// The sensor-to-body axis map the inertial subsystem applies: that of the
+/// first oriented sensor, identity when the board has none.
+constexpr AxisMap bodyAxes(const BoardDescriptor& b) noexcept
+{
+    for (std::uint8_t i = 0; i < b.sensorCount; ++i)
+    {
+        if (isOriented(b.sensors[i].part)) { return b.sensors[i].axes; }
+    }
+    return AxisMap{};
+}
 
 } // namespace arduflite::board
 

@@ -25,8 +25,27 @@ void AltitudeFilter::reset()
     _climbRate_mps = 0.0f;
 }
 
+void AltitudeFilter::captureGround(float pressure_hpa)
+{
+    _groundSum_hpa += pressure_hpa;
+    if (++_groundCount < kGroundSamples) { return; }
+
+    setReferencePressure_hpa(_groundSum_hpa / static_cast<float>(_groundCount));
+    _groundSum_hpa = 0.0f;
+    _groundCount   = 0;
+}
+
 bool AltitudeFilter::update(float pressure_hpa, float dt_s)
 {
+    if (!_hasReference)
+    {
+        // Validated against the default reference: the same test update()
+        // applies below, so a dead barometer cannot become the ground.
+        if (!std::isfinite(pressureToAltitude_m(pressure_hpa))) { return false; }
+        captureGround(pressure_hpa);
+        return true;
+    }
+
     const float altitude_m = pressureToAltitude_m(pressure_hpa);
     if (!std::isfinite(altitude_m))
     {

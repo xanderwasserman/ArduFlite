@@ -247,6 +247,16 @@ public:
         return (_det < 0.0f) ? -m : m;
     }
 
+    /// The inverse of applyMeasurement(): a body-frame vector in sensor axes.
+    /// The matrix is a rotation times a signed permutation, so its inverse is
+    /// its transpose.
+    [[nodiscard]] Vec3f toSensorFrame(const Vec3f& v) const noexcept
+    {
+        return { _m[0] * v.x + _m[3] * v.y + _m[6] * v.z,
+                 _m[1] * v.x + _m[4] * v.y + _m[7] * v.z,
+                 _m[2] * v.x + _m[5] * v.y + _m[8] * v.z };
+    }
+
     [[nodiscard]] constexpr AxisMap       map()        const noexcept { return _map; }
     [[nodiscard]] constexpr AlignmentTrim trim()       const noexcept { return _trim; }
     [[nodiscard]] constexpr bool          isMirrored() const noexcept { return _det < 0.0f; }

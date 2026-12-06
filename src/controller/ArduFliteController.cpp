@@ -412,6 +412,10 @@ bool ArduFliteController::arm(arduflite::device::RcLink* rcLink)
     rateCtrl->reset();
     attitudeCtrl->reset();
 
+    // A disarm, and the boot after a watchdog reset, latch the outputs off.
+    // Cleared before `armed` is set, so the first armed tick reaches them.
+    if (plat.outputs) { (void)plat.outputs->enable(); }
+
     armed.store(true, std::memory_order_release);
 
     LOG_INF("ARMED - System ready for flight");

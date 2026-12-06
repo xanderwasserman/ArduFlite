@@ -13,7 +13,7 @@
  *
  * THREADING CONTRACT:
  *   stage(), commit(), begin() are single-writer — the control loop only.
- *   disable() is the ONE method callable from any task, and must remain so:
+ *   disable() and enable() are callable from any task, and must remain so:
  *   a disarm that has to wait for a lock is not a disarm.
  */
 #ifndef ARDUFLITE_HAL_DEVICE_ACTUATOR_H
@@ -143,9 +143,15 @@ public:
     /// Push staged commands to hardware, atomically WITHIN this bank.
     virtual CommitResult commit() = 0;
 
-    /// Applies each channel's FailsafeAction. Safe from ANY task.
+    /// Applies each channel's FailsafeAction and latches the bank: commit()
+    /// drives nothing until enable(). Safe from ANY task.
     /// Latching channels are never actuated by this.
     virtual Status disable() = 0;
+
+    /// Clears the latch set by disable(), so commit() drives outputs again.
+    /// Each channel resumes from its failsafe position under its slew limit.
+    /// Safe from ANY task. Called on arming.
+    virtual Status enable() = 0;
 
     /// Symmetric with Sensor::nativeRate_hz(). PWM 50-333, DShot up to 32k,
     /// CANopen whatever the PDO budget allows.

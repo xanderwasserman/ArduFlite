@@ -51,16 +51,15 @@ void RcMapper::apply(const device::RcFrame& frame)
     {
         const std::uint16_t us = frame.channel_us[i];
 
-        // Fire on CHANGE only. The first
-        // frame after boot seeds without firing, so a switch already in the
-        // "on" position at power-up does not look like a fresh toggle.
+        // Fire on the first frame and on CHANGE after it. A requireToggle
+        // channel only seeds on the first frame (see ChannelMap).
         const bool changed = !_seeded || (us != _lastUs[i]);
         _lastUs[i] = us;
 
         if (!changed) { continue; }
-        if (_maps[i].shape == ChannelShape::Unused) { continue; }
-        if (_maps[i].callback == nullptr)           { continue; }
-        if (!_seeded)                               { continue; }
+        if (_maps[i].shape == ChannelShape::Unused)   { continue; }
+        if (_maps[i].callback == nullptr)             { continue; }
+        if (!_seeded && _maps[i].requireToggle)       { continue; }
 
         _maps[i].callback(i, shape(_maps[i], us));
     }

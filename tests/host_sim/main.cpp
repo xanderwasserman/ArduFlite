@@ -71,7 +71,9 @@ int main()
     printf("=== ArduFlite host_sim ===\n");
     printf("No Arduino, no FreeRTOS, no ESP32.\n\n");
 
-    // ── Settle, then fly a roll ─────────────────────────────────────────────
+    // ── Settle on a field 100 m above sea level, then climb and roll ────────
+    // The settle captures the field as the ground reference, so altitude is
+    // reported above it.
     baro.altitude_m = 100.0f;
 
     constexpr float kDt = 1.0f / 500.0f;
@@ -83,6 +85,7 @@ int main()
     printf("after settle:   roll=%7.2f deg  (truth %7.2f)  alt=%7.2f m\n",
            subsystem.state().euler_deg.roll, imu.roll_deg(), subsystem.state().altitude_m);
 
+    baro.altitude_m  = 150.0f;                      // 50 m above the field
     imu.rollRate_dps = 30.0f;                       // roll right at 30 deg/s
     for (int i = 0; i < 1000; ++i) { clock.advanceMs(2); subsystem.tick(kDt); }
     imu.rollRate_dps = 0.0f;
@@ -159,7 +162,7 @@ int main()
 
     // ── Sanity gates ────────────────────────────────────────────────────────
     if (!state.healthy)                                  { printf("FAIL: unhealthy\n");        ok = false; }
-    if (std::fabs(state.altitude_m - 100.0f) > 5.0f)     { printf("FAIL: altitude drift\n");   ok = false; }
+    if (std::fabs(state.altitude_m - 50.0f) > 5.0f)      { printf("FAIL: altitude drift\n");   ok = false; }
     if (std::fabs(state.euler_deg.roll) < 20.0f)         { printf("FAIL: roll not tracked\n"); ok = false; }
     if (baro.sampleCount >= imu.sampleCount)             { printf("FAIL: baro not decimated\n"); ok = false; }
 

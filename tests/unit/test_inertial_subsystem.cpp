@@ -736,6 +736,31 @@ TEST_F(SubsystemTest, CalibrationIsFedRawSensorFrameValues)
     EXPECT_NEAR(offsets.gyro_dps.y, 0.5f, 1e-3f);
 }
 
+TEST_F(SubsystemTest, CalibrationRemovesGravityAlongTheAxisMountedAsBodyZ)
+{
+    // Mounted on its side: body Z is sensor -X, so a level aircraft reads
+    // gravity on sensor X and nothing on sensor Z.
+    auto config = defaultConfig();
+    config.axes = AxisMap{ SignedAxis::PlusZ, SignedAxis::PlusY, SignedAxis::MinusX };
+    build(config);
+
+    ASSERT_EQ(subsystem->calibration().request(CalibrationService::Kind::Inertial), Status::Ok);
+    imu.accel_g  = Vec3f{ -1.0f, 0.02f, 0.01f };
+    imu.gyro_dps = Vec3f{ 0.0f, 0.0f, 0.0f };
+
+    for (int i = 0; i < 6000; ++i)
+    {
+        clock.advanceMs(2);
+        subsystem->tick(0.002f);
+    }
+
+    ASSERT_EQ(subsystem->calibration().state(), CalibrationService::State::Complete);
+    const auto offsets = subsystem->calibration().inertialOffsets();
+    EXPECT_NEAR(offsets.accel_g.x, 0.0f,  1e-3f) << "gravity, not a bias";
+    EXPECT_NEAR(offsets.accel_g.y, 0.02f, 1e-3f);
+    EXPECT_NEAR(offsets.accel_g.z, 0.01f, 1e-3f) << "no gravity is on sensor Z";
+}
+
 TEST_F(SubsystemTest, ACompletedCalibrationIsAppliedSavedAndFreesTheService)
 {
     build(defaultConfig());

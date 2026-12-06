@@ -81,6 +81,7 @@ TEST(BoardDescriptor, ShippingLolinBoardIsValid)
     EXPECT_TRUE(v::outputCountWithinMcu(b))    << "more PWM outputs than LEDC channels";
     EXPECT_TRUE(v::allRolesUnique(b))          << "two outputs claim the same role";
     EXPECT_TRUE(v::allSensorAxesValid(b))      << "a sensor axis map is singular";
+    EXPECT_TRUE(v::orientedSensorsShareAxes(b)) << "two oriented sensors disagree on axes";
     EXPECT_TRUE(v::uartsValid(b))              << "a UART is missing or claimed twice";
     EXPECT_TRUE(v::requiredPeripheralsPresent(b));
     EXPECT_TRUE(v::isValidConstexpr(b));
@@ -95,6 +96,8 @@ TEST(BoardDescriptor, ShippingLolinBoardKeepsTheFlyingAxisMap)
                                                  SignedAxis::MinusY,
                                                  SignedAxis::PlusZ }));
     EXPECT_EQ(imu.axes.determinant(), -1) << "the flying map is mirrored; it should stay so";
+    EXPECT_TRUE(arduflite::board::bodyAxes(arduflite::board::kBoard) == imu.axes)
+        << "the firmware must fly on the map the descriptor declares";
 }
 
 TEST(BoardDescriptor, BaseTestBoardIsValid)
@@ -217,6 +220,17 @@ TEST(BoardValidation, CatchesSingularSensorAxisMap)
     auto b = makeGoodBoard();
     b.sensors[0].axes = { SignedAxis::PlusX, SignedAxis::PlusX, SignedAxis::PlusZ };
     EXPECT_FALSE(v::allSensorAxesValid(b));
+    EXPECT_FALSE(v::isValidConstexpr(b));
+}
+
+TEST(BoardValidation, CatchesOrientedSensorsWithDifferentAxes)
+{
+    auto b = makeGoodBoard();
+    b.sensors[1] = SensorMount{ SensorPart::Bmm350, BusKind::I2c, 0x14,
+                                { SignedAxis::PlusY, SignedAxis::PlusX, SignedAxis::MinusZ },
+                                "mag0" };
+    b.sensorCount = 2;
+    EXPECT_FALSE(v::orientedSensorsShareAxes(b));
     EXPECT_FALSE(v::isValidConstexpr(b));
 }
 

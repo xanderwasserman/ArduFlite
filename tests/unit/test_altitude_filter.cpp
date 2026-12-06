@@ -190,6 +190,26 @@ TEST(AltitudeFilter, ZeroDtDoesNotDivideByZero)
     EXPECT_TRUE(std::isfinite(filter.climbRate_mps()));
 }
 
+TEST(AltitudeFilter, WithoutAReferenceTheFirstReadingsBecomeTheGround)
+{
+    // A field 550 m above sea level. Measured against ISA sea level it would
+    // read 550 m on the ground.
+    AltitudeFilter filter;
+    filter.setAlpha(1.0f);
+
+    for (int i = 0; i < AltitudeFilter::kGroundSamples; ++i)
+    {
+        EXPECT_FALSE(filter.hasReference());
+        ASSERT_TRUE(filter.update(950.0f, 0.02f));
+        EXPECT_FLOAT_EQ(filter.altitude_m(), 0.0f);
+    }
+    ASSERT_TRUE(filter.hasReference());
+    EXPECT_NEAR(filter.referencePressure_hpa(), 950.0f, 1e-3f);
+
+    ASSERT_TRUE(filter.update(949.0f, 0.02f));
+    EXPECT_NEAR(filter.altitude_m(), 9.0f, 1.5f) << "1 hPa above the field";
+}
+
 TEST(AltitudeFilter, UnsetReferencePressureYieldsNonFiniteRatherThanNonsense)
 {
     AltitudeFilter filter;

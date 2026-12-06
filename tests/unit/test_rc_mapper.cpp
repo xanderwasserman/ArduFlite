@@ -254,6 +254,22 @@ TEST_F(RcMapperCallbacks, FiresOnChangeOnly)
     EXPECT_EQ(g_calls, 1);
 }
 
+TEST_F(RcMapperCallbacks, ASwitchFiresOnItsPositionNotOnPulseJitter)
+{
+    // An arm switch left ON at power-up, on a transmitter whose pulse wobbles:
+    // still ON, so it must neither count as the toggle nor fire again.
+    RcMapper m;
+    m.configure(4, { ChannelShape::Boolean, 0.33f, 0.66f, recordCb, true });
+
+    m.apply(frameWith(4, 2000));
+    m.apply(frameWith(4, 1999));
+    m.apply(frameWith(4, 2001));
+    EXPECT_EQ(g_calls, 0);
+
+    m.apply(frameWith(4, 1000));
+    EXPECT_EQ(g_calls, 1) << "a real toggle still fires";
+}
+
 TEST_F(RcMapperCallbacks, UnusedAndUnconfiguredChannelsNeverFire)
 {
     RcMapper m;   // nothing configured

@@ -17,6 +17,8 @@
  */
 #include <gtest/gtest.h>
 
+#include <optional>
+
 #include "hal_host/HostPlatform.h"
 #include "src/estimation/GravityAttitude.h"
 #include "src/estimation/InertialSubsystem.h"
@@ -35,7 +37,12 @@ class FakeImu final : public device::Sensor,
 public:
     Status probe() override { return Status::Ok; }
     Status begin() override { return Status::Ok; }
-    Status sample() override { ++sampleCount; return sampleResult; }
+    Status sample() override
+    {
+        ++sampleCount;
+        if (sampleResult == Status::Ok && sampledAccel_g) { accel_g = *sampledAccel_g; }
+        return sampleResult;
+    }
     Status recover(hal::Clock::time_point) override
     {
         ++recoverCount;
@@ -55,7 +62,8 @@ public:
     Status setRange_dps(std::uint16_t) override { return Status::Ok; }
     [[nodiscard]] std::uint16_t range_dps() const override { return 500; }
 
-    Vec3f accel_g{ 0.0f, 0.0f, 1.0f };
+    Vec3f accel_g{ 0.0f, 0.0f, 1.0f };   ///< what read() returns: the cache
+    std::optional<Vec3f> sampledAccel_g;   ///< when set, what sample() puts there
     Vec3f gyro_dps{};
     int   sampleCount = 0;
     std::uint16_t rate_hz = 500;
@@ -909,6 +917,30 @@ TEST_F(SubsystemTest, WhenReadingsReturnTheAttitudeIsReseededFromGravity)
     EXPECT_NEAR(estimator._q.y, expected.y, 1e-4f);
     EXPECT_NEAR(estimator._q.z, expected.z, 1e-4f);
     EXPECT_EQ(estimator.updateCount, updatesBefore) << "the seed is this tick's attitude";
+}
+
+TEST_F(SubsystemTest, ARecoveredPartIsReseededFromAFreshSampleNotItsCache)
+{
+    imu.rate_hz = 100;   // sampled every fifth tick, so not by chance on this one
+    build(defaultConfig());
+    const auto tickAt = [&](int ms) { clock.setUs(ms * 1000); subsystem->tick(0.002f); };
+    tickAt(0);
+
+    // Failed while banked: the cache keeps that reading. Level by recovery.
+    imu.accel_g        = Vec3f{ 0.0f, 0.643f, 0.766f };   // 40 degrees of bank
+    imu.healthValue    = device::SensorHealth::Failed;
+    imu.recoverResult  = Status::Busy;
+    for (int ms = 2; ms <= 200; ms += 2) { tickAt(ms); }
+    ASSERT_FALSE(subsystem->healthy());
+
+    imu.sampledAccel_g = Vec3f{ 0.0f, 0.0f, 1.0f };
+    imu.recoverResult  = Status::Ok;
+    tickAt(202);
+
+    ASSERT_TRUE(subsystem->healthy());
+    const Quaternion level = attitudeFromGravity(Vec3f{ 0.0f, 0.0f, 1.0f }, estimator.euler_deg().yaw);
+    EXPECT_NEAR(estimator._q.w, level.w, 1e-3f) << "seeded from the reading taken before the failure";
+    EXPECT_NEAR(estimator._q.x, level.x, 1e-3f);
 }
 
 // ── Degraded hardware ───────────────────────────────────────────────────────

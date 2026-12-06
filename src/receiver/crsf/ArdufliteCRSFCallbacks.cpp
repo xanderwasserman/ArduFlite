@@ -101,9 +101,9 @@ namespace CRSFCallbacks
         modeCmd.mode = savedModeBeforeFailsafe;
         CommandSystem::instance().pushCommand(modeCmd);
 
-        // Clear the failsafe ATTITUDE setpoint specifically, so the pilot gets
-        // clean control. The next ControlMixer tick sends whichever kind the
-        // restored mode actually needs.
+        // Clear the failsafe ATTITUDE setpoint, so ATTITUDE_MODE does not keep
+        // flying the failsafe bank. The next stick update refreshes every
+        // mode's setpoint.
         SystemCommand attCmd{};
         attCmd.type         = CMD_SET_SETPOINT;
         attCmd.setpointKind = SystemCommand::SetpointKind::Attitude;

@@ -85,11 +85,22 @@ void ArduFliteRateController::update(const AngularRateDps& measuredRate, float d
     // hold the last good filter state instead.
     if (!std::isfinite(newRollOut) || !std::isfinite(newPitchOut) || !std::isfinite(newYawOut))
     {
-        LOG_ERR("RateController: NaN/Inf in PID output — holding last command.");
+        // Once per run of bad ticks: this runs at 500 Hz.
+        if (nonFiniteOutputTicks++ == 0)
+        {
+            LOG_ERR("RateController: NaN/Inf in PID output — holding last command.");
+        }
         actuatorOut.roll  = std::clamp(filteredRateOutput.roll,  -1.0f, 1.0f);
         actuatorOut.pitch = std::clamp(filteredRateOutput.pitch, -1.0f, 1.0f);
         actuatorOut.yaw   = std::clamp(filteredRateOutput.yaw,   -1.0f, 1.0f);
         return;
+    }
+
+    if (nonFiniteOutputTicks != 0)
+    {
+        LOG_WARN("RateController: PID output finite again after %lu ticks.",
+                 static_cast<unsigned long>(nonFiniteOutputTicks));
+        nonFiniteOutputTicks = 0;
     }
 
     // Apply an exponential moving average filter to smooth the output.

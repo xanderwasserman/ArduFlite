@@ -166,7 +166,13 @@ void ConfigPersistence::begin() {
     
     if (_initialized) return;
     
-    if (store().begin() != arduflite::Status::Ok) {
+    const arduflite::Status opened = store().begin();
+    if (opened == arduflite::Status::Corrupt) {
+        // Usable, but a value saved by older firmware was lost: its key will
+        // load its default. Said once here, because the load cannot tell.
+        LOG_ERR("NVS: a value saved by older firmware could not be converted - "
+                "check the configuration against your notes");
+    } else if (opened != arduflite::Status::Ok) {
         LOG_ERR("Failed to open NVS namespace: %s", CONFIG_NVS_NAMESPACE);
         return;
     }

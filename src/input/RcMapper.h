@@ -37,7 +37,7 @@ struct ChannelMap
     ChannelShape    shape    = ChannelShape::Unused;
     float           thrLow   = 0.33f;   ///< TriState only
     float           thrHigh  = 0.66f;   ///< TriState only
-    ChannelCallback callback = nullptr; ///< invoked on the first frame, then on change
+    ChannelCallback callback = nullptr; ///< invoked on the first frame, then when the shaped value changes
 
     /// The first frame seeds this channel without firing, so it acts only once
     /// moved. For channels that START something (arm, mission): a switch left
@@ -84,7 +84,7 @@ public:
 
 private:
     ChannelMap    _maps[kChannels]{};
-    std::uint16_t _lastUs[kChannels]{};
+    float         _lastValue[kChannels]{};   ///< shaped, so a switch compares positions
     bool          _seeded = false;
 };
 

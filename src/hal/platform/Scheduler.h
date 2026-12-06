@@ -102,6 +102,10 @@ public:
     virtual void sleepUntil(std::uint64_t& lastWakeUs, std::chrono::milliseconds period) = 0;
 
     virtual void yield() = 0;
+
+    /// The calling task's place on the ladder. Background for a caller that is
+    /// not one of ours, such as setup() before any task starts.
+    [[nodiscard]] virtual Priority currentPriority() const { return Priority::Cli; }
 };
 
 } // namespace arduflite::hal

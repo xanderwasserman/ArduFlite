@@ -49,19 +49,21 @@ void RcMapper::apply(const device::RcFrame& frame)
 
     for (std::uint8_t i = 0; i < n; ++i)
     {
-        const std::uint16_t us = frame.channel_us[i];
-
-        // Fire on the first frame and on CHANGE after it. A requireToggle
-        // channel only seeds on the first frame (see ChannelMap).
-        const bool changed = !_seeded || (us != _lastUs[i]);
-        _lastUs[i] = us;
+        // Fire on the first frame and when the SHAPED value changes. A switch
+        // compares positions, not microseconds: a transmitter that wobbles the
+        // pulse by 1 us must not repeat an arm, nor "toggle" a requireToggle
+        // channel that has not moved. A requireToggle channel only seeds on the
+        // first frame (see ChannelMap).
+        const float value   = shape(_maps[i], frame.channel_us[i]);
+        const bool  changed = !_seeded || (value != _lastValue[i]);
+        _lastValue[i] = value;
 
         if (!changed) { continue; }
         if (_maps[i].shape == ChannelShape::Unused)   { continue; }
         if (_maps[i].callback == nullptr)             { continue; }
         if (!_seeded && _maps[i].requireToggle)       { continue; }
 
-        _maps[i].callback(i, shape(_maps[i], us));
+        _maps[i].callback(i, value);
     }
 
     _seeded = true;

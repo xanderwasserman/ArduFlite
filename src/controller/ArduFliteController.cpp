@@ -214,17 +214,13 @@ void ArduFliteController::setAttitudeSetpointAxis(uint8_t axis, float value)
  */
 void ArduFliteController::setManualCommand(AxisCommand command)
 {
-    std::unique_lock lock(*plat.ctrlMutex, kHotPathLockTimeout);
-    if (!static_cast<bool>(lock)) { return; }
+    std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
+    if (!static_cast<bool>(lock))
+    {
+        LOG_WARN("setManualCommand: controller busy - manual command dropped");
+        return;
+    }
     pilotManualCommand = command;
-
-    // Clear the rate setpoint while flying manually. Before the split these
-    // shared one slot, so telemetry's rate_sp_* columns showed the manual stick
-    // positions; with separate slots that column would instead hold whatever
-    // rate was commanded before MANUAL_MODE was entered — stale, and more
-    // misleading in a log than a zero. The pilot's actual manual input is still
-    // recorded, through rate_cmd_*, which carries the resulting AxisCommand.
-    pilotRateSetpoint = {};
 }
 
 void ArduFliteController::setRateSetpoint(AngularRateDps rateSetpoint)
@@ -380,6 +376,10 @@ void ArduFliteController::resumeTasks()
  */
 bool ArduFliteController::arm(arduflite::device::RcLink* rcLink)
 {
+    // Already armed: nothing to do. Re-running it would reset both
+    // controllers' integrators mid-flight.
+    if (armed.load(std::memory_order_acquire)) { return true; }
+
     // Detect whether the aircraft is already in flight so we can skip the
     // ground-specific preflight checks (gyro bias, 1g accel, throttle cut)
     // that will always fail on a moving, airborne airframe.
@@ -604,10 +604,10 @@ void ArduFliteController::InnerLoopTask(void* parameters)
 
     // Shadow copies - persist across iterations for fallback on mutex timeout
     ArduFliteMode   localMode           = ATTITUDE_MODE;
-    AngularRateDps  localRateSetpoint{};
     AxisCommand     localManualCommand{};
     float           localThrottle       = 0.0f;
     AxisCommand     actuatorCmd{};   // normalised -1..+1, straight to the mixer
+    std::uint32_t   nonFiniteGyroTicks = 0;   // current run of bad gyro ticks
 
     while(1)
     {
@@ -665,7 +665,6 @@ void ArduFliteController::InnerLoopTask(void* parameters)
             std::unique_lock lock(*controller->plat.ctrlMutex, kHotPathLockTimeout);
             if (static_cast<bool>(lock)) {
                 localMode           = controller->mode;
-                localRateSetpoint   = controller->pilotRateSetpoint;
                 localManualCommand  = controller->pilotManualCommand;
                 localThrottle       = controller->pilotThrottleSetpoint;
                 // IMU health state machine — inline with state read to avoid second lock
@@ -678,14 +677,8 @@ void ArduFliteController::InnerLoopTask(void* parameters)
                     }
                     controller->mode = MANUAL_MODE;
                     localMode = MANUAL_MODE;
-
-                    // Retained as defence in depth. The type split (ADR-037)
-                    // means MANUAL_MODE now reads its own AxisCommand slot, so a
-                    // deg/s value can no longer reach the mixer at all. But that
-                    // slot still holds whatever manual command was last sent,
-                    // which may be stale from before RATE_MODE was entered.
-                    // Centre for one tick; the next ControlMixer tick refreshes.
-                    localManualCommand = {};
+                    // The manual slot already holds the current sticks: every
+                    // stick update is mixed into every mode's slot (ADR-037).
                     shouldEnterFailure = true;
                 }
                 else if (transition == ImuFailover::Transition::Recovered)
@@ -693,10 +686,6 @@ void ArduFliteController::InnerLoopTask(void* parameters)
                     modeToRestore = controller->savedModeBeforeImuFailure;
                     controller->mode = modeToRestore;
                     localMode = modeToRestore;
-
-                    // Mirror of the demotion above: the rate slot may hold a
-                    // setpoint from before the failure. Centre for one tick.
-                    localRateSetpoint = {};
                     shouldExitFailure = true;
                 }
             }
@@ -730,13 +719,23 @@ void ArduFliteController::InnerLoopTask(void* parameters)
         {
             // Guard against NaN/Inf gyro — a failed I2C read can produce NaN which
             // would permanently corrupt the PID integrators (NaN + x = NaN forever).
-            // ServoManager catches NaN at output, but integrators must stay clean.
+            // Logged once per run of bad ticks, not on every one: at 500 Hz a
+            // line per tick floods the console exactly when it matters.
             if (!isfinite(gyro.roll) || !isfinite(gyro.pitch) || !isfinite(gyro.yaw))
             {
-                LOG_ERR("InnerLoop: NaN/Inf in gyro data — skipping rate controller update.");
+                if (nonFiniteGyroTicks++ == 0)
+                {
+                    LOG_ERR("InnerLoop: NaN/Inf in gyro data — rate controller held until it clears.");
+                }
             }
             else
             {
+                if (nonFiniteGyroTicks != 0)
+                {
+                    LOG_WARN("InnerLoop: gyro data finite again after %lu ticks.",
+                             static_cast<unsigned long>(nonFiniteGyroTicks));
+                    nonFiniteGyroTicks = 0;
+                }
                 controller->rateCtrl->update(gyro, dt, actuatorCmd);
             }
         }

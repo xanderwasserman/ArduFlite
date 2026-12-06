@@ -70,10 +70,21 @@ public:
     /// Reload config values from ConfigRegistry (called by observer)
     static void reloadConfig();
 
-    /// Called on each channel update.
+    /// Called on each channel update. Queues the raw sticks; it does not mix.
     /// @note Single-producer only: must be called from one task (the CRSF receiver
     ///       task). s_raw is updated lock-free under that assumption.
     static void handleChannelInput(uint8_t ch, float v);
+
+    /**
+     * @brief Mix raw sticks into EVERY mode's setpoint and hand them to the
+     *        controller. Run by CommandSystem, on the main loop.
+     *
+     * All three, not just the current mode's: the controller can change mode
+     * without the mixer hearing of it (an IMU failure demotes to MANUAL from
+     * the inner loop), and the slot it lands on must already hold the sticks
+     * as they are now.
+     */
+    static void applySticks(ArduFliteController& ctrl, const AxisCommand& raw);
 
     /// mix raw RC [-1..1] into an attitude setpoint (degrees) with optional mixing.
     /// @param ok if non-null, set false when the config snapshot could not be taken
@@ -85,12 +96,6 @@ public:
 
     /// direct passthrough, raw → servo commands
     static AxisCommand mixManual(const AxisCommand &raw);
-
-    /// general dispatcher: chooses Attitude/Rate/Manual based on mode.
-    /// @param ok see mixAttitude(); always true for Manual/default modes.
-    /// @deprecated Removed in Phase 6B — it had to return three different
-    ///             quantities from one signature. onChannel() now mixes and
-    ///             dispatches together, reading the mode exactly once.
 
     /// actually send that setpoint into the controller/command bus
     static void sendSetpoint(SystemCommand::SetpointKind kind, float roll, float pitch, float yaw);

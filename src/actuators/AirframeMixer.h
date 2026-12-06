@@ -62,10 +62,8 @@ public:
      * @brief Mix pilot/controller axes into per-surface commands.
      *
      * @param roll,pitch,yaw  Normalised axis demands. Clamped to [-1,1]; a
-     *                        non-finite input yields all-zero output, matching
-     *                        ServoManager's NaN guard (which returned early and
-     *                        held the previous position — the Actuator's
-     *                        NaN-hold now provides that half).
+     *                        non-finite input on any axis centres every
+     *                        surface. The output is always finite.
      */
     [[nodiscard]] static SurfaceCommands mix(WingDesign design,
                                              float roll, float pitch, float yaw) noexcept;

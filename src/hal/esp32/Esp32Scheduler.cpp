@@ -103,4 +103,11 @@ void Esp32Scheduler::yield()
     taskYIELD();
 }
 
+Priority Esp32Scheduler::currentPriority() const
+{
+    // A task outside the ladder (Arduino's loopTask is 1) maps onto it by
+    // number, which is what the ladder's values are.
+    return static_cast<Priority>(uxTaskPriorityGet(nullptr));
+}
+
 } // namespace arduflite::hal::esp32

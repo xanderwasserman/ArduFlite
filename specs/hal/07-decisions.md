@@ -1581,8 +1581,8 @@ if (localMode == MANUAL_MODE) { actuatorCmd = localRateSetpoint; }   // -1..+1 e
 On an IMU failure while in `RATE_MODE`, the mode is demoted to `MANUAL_MODE`
 *after* the setpoint has been read. The setpoint is still in deg/s. It is then
 assigned straight to `actuatorCmd` and handed to `AirframeMixer::mix()`, which
-clamps to ±1 — so **every deflected axis goes hard over** until the next
-`ControlMixer` tick refreshes the setpoint, roughly 7–20 ms later.
+clamps to ±1 — so **every deflected axis goes hard over** until a stick
+moves and the setpoint is refreshed.
 
 A full-deflection transient on all axes, at the exact moment the IMU fails and
 the pilot is taking over.
@@ -1592,8 +1592,9 @@ so this is not a race. The code is correctly synchronised and still wrong,
 because the two values are consistent with each other but the *meaning* of the
 setpoint changed underneath it.
 
-**Fixed** by neutralising the setpoint on both the demotion and the restoration.
-One tick of centred surfaces is the correct handover.
+**Fixed** by giving each mode its own setpoint slot, kept current from the
+sticks whatever the mode (below). A demotion or a restoration lands on a slot
+that already holds the pilot's sticks as they are now.
 
 ### Why the type would have prevented it
 
@@ -1755,21 +1756,22 @@ surface command.
 **Fix:** `pilotManualCommand` (`AxisCommand`) is now separate from
 `pilotRateSetpoint` (`AngularRateDps`). The bug is no longer *representable* —
 the inner loop's manual branch reads a slot that can only ever hold a normalised
-command. The neutralise-on-demotion from ADR-037 is retained as defence in
-depth, because that slot can still hold a **stale** manual command from before
-`RATE_MODE` was entered.
+command.
+
+Separate slots can go stale: a slot written only while its mode is flown still
+holds the sticks from the last time it was. So every stick update carries the raw
+sticks (`SetpointKind::Sticks`), and `ControlMixer::applySticks()` mixes them
+into **all three** slots on the main loop. The controller can change mode without
+the mixer hearing of it — an IMU failure demotes from the inner loop — and the
+slot it lands on is current.
 
 ### One deliberate behaviour change
 
 `rate_sp_*` in the flash log previously showed the manual stick positions while
-in `MANUAL_MODE`, because the sticks were living in the rate slot. With separate
-slots that column would instead hold whatever rate was commanded *before* manual
-was entered — stale, and worse in a log than a zero.
-
-`setManualCommand()` therefore clears the rate setpoint. **`rate_sp_*` now reads
-zero in MANUAL_MODE** rather than showing stick positions. The pilot's manual
-input is still recorded, via `rate_cmd_*`, which carries the resulting
-`AxisCommand`.
+in `MANUAL_MODE`, because the sticks were living in the rate slot. **It now
+shows the rate the sticks command, in every mode** — in MANUAL_MODE a rate that
+is not being flown. The pilot's manual input is recorded via `rate_cmd_*`, which
+carries the resulting `AxisCommand`.
 
 Anything parsing `rate_sp_*` across a manual-mode segment sees different values
 than before. That is the one log-format consequence of Phase 6B.

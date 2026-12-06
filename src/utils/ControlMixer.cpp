@@ -7,6 +7,9 @@
  * Licensed under the MIT License. See LICENSE file for details.
  */
 #include "src/utils/ControlMixer.h"
+
+#include <chrono>
+
 #include "src/utils/Logging.h"
 #include "src/controller/ArduFliteController.h"
 #include "src/utils/CommandSystem.h"
@@ -17,6 +20,11 @@ AxisCommand          ControlMixer::s_raw{};
 ArduFliteController* ControlMixer::s_ctrl = nullptr;
 MixerConfig          ControlMixer::s_config{};
 arduflite::hal::Mutex* ControlMixer::s_configMutex = nullptr;
+
+namespace {
+/// Mixing runs on the main loop, which can afford to wait out a config reload.
+constexpr std::chrono::milliseconds kConfigLockTimeout{ 5 };
+} // namespace
 
 void ControlMixer::init(ArduFliteController& ctrl, arduflite::hal::Mutex* configMutex)
 {
@@ -91,43 +99,35 @@ void ControlMixer::handleChannelInput(uint8_t ch, float v)
       case CH_YAW:   s_raw.yaw   = v;  break;
       default: return;
     }
-    // Read the mode ONCE, then mix AND dispatch for that mode. Reading it here
-    // to pick a scaling and again in CommandSystem to pick a setter would let a
-    // mode change in between deliver a rate-scaled value to the attitude
-    // setter, so the kind travels with the value instead.
-    //
-    // On a config-reload lock miss the mixer cannot produce a valid setpoint;
-    // skip the frame rather than commanding a spurious centre. The next channel
-    // update re-mixes.
-    bool ok = true;
-    switch (s_ctrl->getMode())
+    sendSetpoint(SystemCommand::SetpointKind::Sticks, s_raw.roll, s_raw.pitch, s_raw.yaw);
+}
+
+void ControlMixer::applySticks(ArduFliteController& ctrl, const AxisCommand& raw)
+{
+    // On a config-reload lock miss the scaled setpoints are not computable;
+    // those slots keep their previous value rather than taking a spurious
+    // centre, and the manual slot, which needs no config, is still written.
+    bool attitudeOk = true;
+    const AttitudeDeg attitude = mixAttitude(raw, &attitudeOk);
+    if (attitudeOk) { ctrl.setAttitudeSetpoint(attitude); }
+
+    bool rateOk = true;
+    const AngularRateDps rate = mixRate(raw, &rateOk);
+    if (rateOk) { ctrl.setRateSetpoint(rate); }
+
+    if (!attitudeOk || !rateOk)
     {
-        case ATTITUDE_MODE:
-        {
-            const AttitudeDeg sp = mixAttitude(s_raw, &ok);
-            if (ok) { sendSetpoint(SystemCommand::SetpointKind::Attitude, sp.roll, sp.pitch, sp.yaw); }
-            break;
-        }
-        case RATE_MODE:
-        {
-            const AngularRateDps sp = mixRate(s_raw, &ok);
-            if (ok) { sendSetpoint(SystemCommand::SetpointKind::Rate, sp.roll, sp.pitch, sp.yaw); }
-            break;
-        }
-        default:
-        {
-            const AxisCommand sp = mixManual(s_raw);
-            sendSetpoint(SystemCommand::SetpointKind::Manual, sp.roll, sp.pitch, sp.yaw);
-            break;
-        }
+        LOG_WARN("ControlMixer: mixer config busy - attitude/rate setpoints not updated");
     }
+
+    ctrl.setManualCommand(mixManual(raw));
 }
 
 AttitudeDeg ControlMixer::mixAttitude(const AxisCommand &raw, bool* ok)
 {
     MixerConfig cfg;
     if (s_configMutex) {
-        std::unique_lock lock(*s_configMutex, std::try_to_lock);
+        std::unique_lock lock(*s_configMutex, kConfigLockTimeout);
         if (!lock.owns_lock()) { if (ok) *ok = false; return {0.0f, 0.0f, 0.0f}; }
         cfg = s_config;
     } else {
@@ -157,7 +157,7 @@ AngularRateDps ControlMixer::mixRate(const AxisCommand &raw, bool* ok)
 {
     MixerConfig cfg;
     if (s_configMutex) {
-        std::unique_lock lock(*s_configMutex, std::try_to_lock);
+        std::unique_lock lock(*s_configMutex, kConfigLockTimeout);
         if (!lock.owns_lock()) { if (ok) *ok = false; return {0.0f, 0.0f, 0.0f}; }
         cfg = s_config;
     } else {

@@ -53,6 +53,12 @@ class MavlinkEndpoint
 public:
     using RebootHook = void (*)();
 
+    /// The aircraft's state NOW, as the controller has it. The telemetry a
+    /// service() call is given can be a main-loop stall old, and a write
+    /// refused or allowed on stale state is a guard that does not guard.
+    struct GroundState { bool armed = false; FlightState flightState = PREFLIGHT; };
+    using GroundStateHook = GroundState (*)();
+
     struct Counters
     {
         std::uint32_t framesIn      = 0;
@@ -63,7 +69,10 @@ public:
     MavlinkEndpoint(hal::ByteStream& stream, StatusTextQueue* statusText) noexcept;
 
     /// Call before the first service().
-    void configure(const EndpointConfig& config, RebootHook reboot) noexcept;
+    /// @param groundState live state for the write guard; without one the
+    ///        guard falls back to the telemetry snapshot.
+    void configure(const EndpointConfig& config, RebootHook reboot,
+                   GroundStateHook groundState = nullptr) noexcept;
 
     void service(std::uint32_t nowMs, const TelemetryData& telemetry);
 
@@ -106,6 +115,7 @@ private:
     StatusTextQueue* _statusText;
     EndpointConfig   _config{};
     RebootHook       _reboot = nullptr;
+    GroundStateHook  _groundState = nullptr;
     MessageScheduler _scheduler;
     Counters         _counters{};
 

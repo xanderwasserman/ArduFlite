@@ -255,6 +255,17 @@ TEST_F(MavlinkEndpointTest, RebootIsAcceptedOnlyOnTheGround)
     EXPECT_EQ(ack.result, MAV_RESULT_ACCEPTED);
 }
 
+TEST_F(MavlinkEndpointTest, TheWriteGuardUsesLiveStateOverTheSnapshot)
+{
+    // Armed a moment ago; the telemetry handed in still says disarmed.
+    telemetry.armed = false;
+    endpoint.configure(config, &MavlinkEndpointTest::onReboot,
+                       [] { return MavlinkEndpoint::GroundState{ true, PREFLIGHT }; });
+    rebootCommand();
+    service();
+    EXPECT_FALSE(rebootRequested) << "the controller says armed, whatever the snapshot says";
+}
+
 TEST_F(MavlinkEndpointTest, AcceptsMavlink1InboundAndAnswersInMavlink2)
 {
     fromGroundStation([](mavlink_status_t& s, mavlink_message_t& m) {

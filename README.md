@@ -61,7 +61,11 @@ ArduFlite is a highly modular and real-time flight control framework designed fo
     can fail to close under lock contention and neither is delayed by a tick
     that missed the lock.
   - Arming runs preflight checks: IMU health, gyro stability, accelerometer
-    plausibility, receiver link, and throttle at minimum.
+    plausibility, receiver link, and throttle at minimum. Re-arming in flight
+    runs only the receiver link and, outside MANUAL, IMU health.
+  - **After a watchdog reset** the aircraft is assumed airborne: it boots into
+    MANUAL in the INFLIGHT state, the arm switch re-arms on the first RC frame,
+    and the throttle stays cut until the throttle-cut switch is toggled.
   - Clean separation of Flight Modes:  
     - **ATTITUDE_MODE** (“Assist”)  
     - **RATE_MODE** (“Stabilized”)  
@@ -107,6 +111,8 @@ ArduFlite is a highly modular and real-time flight control framework designed fo
   - Automatic save of modified parameters to ESP32 flash (NVS).  
   - Parameters survive power cycles without recompilation.  
   - Schema versioning with migration support for firmware upgrades.  
+  - Settings saved by firmware older than the HAL (typed NVS entries) are
+    converted on the first boot, so an upgrade keeps them.  
 - **JSON Export/Import**  
   - Backup and restore configuration via CLI or serial.  
   - Share tuned configs across multiple aircraft.  

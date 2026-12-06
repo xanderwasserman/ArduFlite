@@ -63,3 +63,41 @@ TEST(PwmActuatorBank, DisableLatchesUntilEnableThenSlewsFromNeutral)
     ASSERT_TRUE(bank.commit().allOk());
     EXPECT_EQ(pin.lastMicroseconds(), 1550);
 }
+
+TEST(PwmActuatorBank, CommandsScaleOntoTheConfiguredDeflection)
+{
+    // 1000-2000 us over 180 deg, neutral at 90, 30 deg either way.
+    const auto travel = arduflite::drivers::servoTravelFromDegrees(1000, 2000, 90.0f, 30.0f);
+    EXPECT_FALSE(travel.limitedBySweep);
+
+    VirtualClock    clock;
+    RecordingPwmOut pin(&clock);
+    PwmOut*         pins[] = { &pin };
+    const PwmChannelTuning tuning[] = { travel.tuning };
+
+    ActuatorChannelConfig cfg{};
+    cfg.role           = "elevator";
+    cfg.maxSlew_perSec = 0.0f;   // unlimited, so each commit lands
+
+    PwmActuatorBank bank(pins, tuning, clock);
+    ASSERT_EQ(bank.begin({ &cfg, 1 }), Status::Ok);
+    auto* elevator = bank.byRole("elevator");
+    ASSERT_NE(elevator, nullptr);
+
+    const auto pulseFor = [&](float command) {
+        elevator->stage(command);
+        (void)bank.commit();
+        return pin.lastMicroseconds();
+    };
+    EXPECT_EQ(pulseFor( 1.0f), 1667) << "full command is the full 30 deg";
+    EXPECT_EQ(pulseFor( 0.5f), 1584) << "half command is half the deflection, not clipped";
+    EXPECT_EQ(pulseFor(-1.0f), 1333);
+}
+
+TEST(PwmActuatorBank, TravelPastTheSweepIsCutAtTheEndStop)
+{
+    const auto travel = arduflite::drivers::servoTravelFromDegrees(1000, 2000, 160.0f, 40.0f);
+    EXPECT_TRUE(travel.limitedBySweep);
+    EXPECT_EQ(travel.tuning.maxPulse_us, 2000);
+    EXPECT_EQ(travel.tuning.minPulse_us, 1667);
+}

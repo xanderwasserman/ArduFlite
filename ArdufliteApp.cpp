@@ -271,24 +271,25 @@ static uint8_t buildActuatorConfig(arduflite::board::Board& board,
                 const int32_t neutral = reg.get<int32_t>(k->neutralDeg);
                 const int32_t defl    = reg.get<int32_t>(k->deflDeg);
 
-                // Config stores servo travel in DEGREES over a 0-180 sweep;
-                // the actuator bank works in microseconds. Convert the neutral
-                // and deflection angles into the equivalent pulse window.
-                const float usPerDeg = static_cast<float>(maxUs - minUs) / 180.0f;
-                tuning[n].minPulse_us     = static_cast<uint16_t>(minUs);
-                tuning[n].maxPulse_us     = static_cast<uint16_t>(maxUs);
-                tuning[n].neutralPulse_us =
-                    static_cast<uint16_t>(static_cast<float>(minUs) + neutral * usPerDeg);
-                tuning[n].frameRate_hz    = 50;
+                // Config stores travel in DEGREES over a 0-180 sweep. A full
+                // command reaches the configured deflection and half a command
+                // half of it, so the deflection scales the gain, as tuned.
+                const auto travel = arduflite::drivers::servoTravelFromDegrees(
+                    static_cast<uint16_t>(minUs), static_cast<uint16_t>(maxUs),
+                    static_cast<float>(neutral), static_cast<float>(defl));
+                if (travel.limitedBySweep)
+                {
+                    LOG_WARN("Actuator '%s': neutral %ld +/- %ld deg leaves the 0-180 sweep; "
+                             "travel is cut at the end stop.", role,
+                             static_cast<long>(neutral), static_cast<long>(defl));
+                }
+                tuning[n] = travel.tuning;
 
                 cfgs[n].range     = OutputRange::Bipolar;
                 cfgs[n].invert    = reg.get<bool>(k->invert);
-                // Travel limit expressed as a fraction of the half-sweep.
-                const float travel = static_cast<float>(defl) / 90.0f;
-                cfgs[n].minOutput = -travel;
-                cfgs[n].maxOutput =  travel;
-                // Slew is configured in deg/s over the same 90 deg half-sweep.
-                cfgs[n].maxSlew_perSec = slewDps / 90.0f;
+                // Slew is configured in deg/s; one normalised unit is the
+                // deflection, so convert through it.
+                cfgs[n].maxSlew_perSec = (defl > 0) ? slewDps / static_cast<float>(defl) : 0.0f;
                 cfgs[n].onDisable      = FailsafeAction::Neutral;
             }
             ++n;
@@ -373,6 +374,13 @@ static void requestReboot()
     (void)CommandSystem::instance().pushCommand(command);
 }
 
+/// Live arm and flight state for MAVLink's write guard: both are atomics, so
+/// the telemetry tasks may read them directly.
+static arduflite::mavlink::MavlinkEndpoint::GroundState liveGroundState()
+{
+    return { controller.isArmed(), getFlightState() };
+}
+
 /// Put the logger behind the MAVLink router. Runs first in arduflite_init(),
 /// before any task that could log exists.
 static void installLogRouter()
@@ -419,7 +427,7 @@ static void setupMavlink()
     auto& config = ConfigRegistry::instance();
     const auto systemId = config.get<uint8_t>(CONFIG_KEY_MAV_SYSID);
 
-    g_mavlinkUsb.configure({ systemId, kUsbStreams, 0, true }, requestReboot);
+    g_mavlinkUsb.configure({ systemId, kUsbStreams, 0, true }, requestReboot, liveGroundState);
     setConsoleHandover(handConsoleToMavlink, detectGroundStation);
 
     arduflite::hal::Uart* uart = board.telemetryUart();
@@ -439,7 +447,7 @@ static void setupMavlink()
     };
     g_logRouter->attach(arduflite::mavlink::MavlinkLogRouter::Port::Radio, g_radioStatusText, LogLevel::Warn);
     g_mavlinkRadio.emplace("MavlinkRadio", 50.0f, *uart, &g_radioStatusText);
-    g_mavlinkRadio->configure(radio, requestReboot);
+    g_mavlinkRadio->configure(radio, requestReboot, liveGroundState);
     g_mavlinkRadio->begin();
     LOG_INF("MAVLink on the telemetry UART at %lu baud.", static_cast<unsigned long>(baud));
 }
@@ -731,10 +739,15 @@ void arduflite_init()
     // Mode Selection Based on Recovery State
     // ─────────────────────────────────────────────────────────────────
     if (watchdogRecovery) {
-        // CRITICAL: After watchdog reset, go directly to MANUAL_MODE
-        // This gives the pilot immediate passthrough control.
+        // After a watchdog reset the aircraft may be in the air. Fly MANUAL,
+        // which needs no IMU, and treat the flight as in progress, so arming
+        // runs the in-flight checks rather than the ground ones. The outputs
+        // stay off until the arm switch's first frame re-arms (see the RC
+        // channel map below); the throttle stays cut until its switch moves.
         controller.setMode(MANUAL_MODE);
-        LOG_WARN("MANUAL_MODE active - pilot has direct control.");
+        setFlightState(INFLIGHT);
+        LOG_WARN("MANUAL_MODE, assumed in flight. The arm switch re-arms; "
+                 "toggle the throttle cut to restore the motor.");
     } else {
         // Normal boot: default is ATTITUDE_MODE.
         controller.setMode(ATTITUDE_MODE);
@@ -794,11 +807,18 @@ void arduflite_init()
         g_rcMapper.configure(1, { ChannelShape::DualThrow,   0, 0, CRSFCallbacks::onPitch });
         g_rcMapper.configure(2, { ChannelShape::SingleThrow, 0, 0, CRSFCallbacks::onThrottle });
         g_rcMapper.configure(3, { ChannelShape::DualThrow,   0, 0, CRSFCallbacks::onYaw });
-        g_rcMapper.configure(4, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onArm, true });
+        // Arm and mission start act only when toggled, so a switch left on at
+        // power-up does nothing; mode and throttle cut take effect at once.
+        // After a watchdog reset the aircraft is assumed airborne and that
+        // inverts for arm, mode and throttle cut: the arm switch re-arms on the
+        // first frame, and MANUAL and the throttle cut hold until the pilot
+        // moves those switches.
+        const bool airborneRestart = watchdogRecovery;
+        g_rcMapper.configure(4, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onArm, !airborneRestart });
         g_rcMapper.configure(5, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onActivateMission, true });
         g_rcMapper.configure(6, { ChannelShape::TriState, triLow, triHigh,
-                                  CRSFCallbacks::onModeSwitch });
-        g_rcMapper.configure(7, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onThrottleCut });
+                                  CRSFCallbacks::onModeSwitch, airborneRestart });
+        g_rcMapper.configure(7, { ChannelShape::Boolean,     0, 0, CRSFCallbacks::onThrottleCut, airborneRestart });
 
         tx.begin();
 

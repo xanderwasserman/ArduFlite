@@ -646,9 +646,8 @@ needs an airframe, but all of it needs doing before the maiden flight.
       in each of the six orientations and compare roll/pitch/yaw against the old
       firmware. **Signs must match on every axis** — this is what catches the
       offsets-before-transform ordering (ADR-033) having gone in backwards.
-- [ ] **Yaw still reads 0–360, not ±180.** The wrapper reproduces
-      `Adafruit_Madgwick::getYaw()`'s `+180` offset deliberately; every log
-      recorded so far carries it.
+- [ ] **Yaw reads signed, −180..180,** like roll and pitch. Logs recorded by
+      pre-Phase-6 firmware carry a 0–360 yaw; compare with that offset in mind.
 - [ ] **`calibrate imu` with nothing paused.** Run it and confirm: telemetry keeps
       streaming throughout, attitude keeps updating (it used to freeze), the
       progress reaches 100%, and the resulting offsets are close to the previous
@@ -895,10 +894,13 @@ by diff. The only changes to those files are type and identifier renames.
 
 ### Phase 6B bench checklist
 
-- [ ] **Surface travel unchanged.** Full stick deflection on each axis, all three
-      modes, compared against pre-6B firmware. Same direction, same endpoints.
+- [ ] **Surface travel unchanged.** Full and half stick on each axis, all three
+      modes, compared against pre-6B firmware. Same direction, same endpoints,
+      and half stick gives half the deflection: an output that clips instead of
+      scaling matches at the endpoints and still changes the loop gain.
 - [ ] **The ADR-037 failsafe still behaves.** IMU failure in RATE_MODE with a
-      stick deflected: surfaces centre, then track sticks.
+      stick held deflected and still: surfaces follow the held stick at once,
+      not a command left from the last time MANUAL was flown.
 - [ ] **Yaw in ATTITUDE_MODE** behaves as decided above — and note in the log
       whether that is a change from before.
 - [ ] **Flash log parses.** Pull a log written by 6B firmware through the

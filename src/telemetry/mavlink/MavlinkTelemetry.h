@@ -27,9 +27,10 @@ public:
     MavlinkTelemetry(const char* taskName, float loopHz, hal::ByteStream& stream,
                      StatusTextQueue* statusText) noexcept;
 
-    void configure(const EndpointConfig& config, MavlinkEndpoint::RebootHook reboot) noexcept
+    void configure(const EndpointConfig& config, MavlinkEndpoint::RebootHook reboot,
+                   MavlinkEndpoint::GroundStateHook groundState = nullptr) noexcept
     {
-        _endpoint.configure(config, reboot);
+        _endpoint.configure(config, reboot, groundState);
     }
 
 protected:

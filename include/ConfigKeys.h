@@ -97,7 +97,6 @@
 // Servo Configuration
 // ═══════════════════════════════════════════════════════════════════════════
 #define CONFIG_KEY_SERVO_WING_DESIGN    "servo.wing_design"    // 0=CONVENTIONAL, 1=DELTA_WING, 2=V_TAIL
-#define CONFIG_KEY_SERVO_DUAL_AILERONS  "servo.dual_ailerons"
 #define CONFIG_KEY_SERVO_MAX_SLEW_DPS    "servo.max_slew_dps"
 #define CONFIG_KEY_SERVO_MAX_THR_SLEW_PER_S    "servo.max_thr_slew_per_s"
 

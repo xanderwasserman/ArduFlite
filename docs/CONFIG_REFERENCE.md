@@ -12,6 +12,10 @@ config defaults          # Restore schema defaults
 ```
 
 `config set` is refused while armed or in flight, as are `load` and `defaults`.
+
+Everything under `servo.`, `imu.`, `crsf.`, `web.` and `mav.` is read once at boot.
+Changing one of those, from the CLI, the web UI or MAVLink, logs
+`<key> saved - reboot to apply.`; the rest take effect at once.
 JSON export and import are available over the web API (`/api/config/export`,
 `/api/config/import`), not from the CLI.
 
@@ -26,6 +30,9 @@ JSON export and import are available over the web API (`/api/config/export`,
 >
 > **Wipe NVS after flashing.** Renamed keys hash to new NVS entries, so v1 values are
 > not found and the code defaults apply. Those defaults are the current flying values.
+> Without a wipe, keys that kept their names keep their values — including integers,
+> switches and strings that older firmware stored as typed NVS entries, which are
+> converted on the first boot.
 
 ## Table of Contents
 
@@ -221,7 +228,6 @@ The mixer scales pilot stick inputs to setpoints based on the current flight mod
 | Key | Default | Range | Description |
 |-----|---------|-------|-------------|
 | `servo.wing_design` | 0 | 0 - 2 | Wing type: 0=Conventional, 1=Delta Wing, 2=V-Tail (see below) |
-| `servo.dual_ailerons` | true | true/false | Use two aileron servos (vs single) |
 
 **Wing Design Values:**
 - **0 (CONVENTIONAL)**: Separate ailerons, elevator, rudder
@@ -521,7 +527,6 @@ exposed. The order below is the parameter index.
 | `mix.pitch_from_roll` | `MIX_PIT_FROM_RLL` |
 | `mix.yaw_from_roll` | `MIX_YAW_FROM_RLL` |
 | `servo.wing_design` | `SRV_WING_DESIGN` |
-| `servo.dual_ailerons` | `SRV_DUAL_AIL` |
 | `servo.max_slew_dps` | `SRV_MAX_SLEW_DPS` |
 | `servo.max_thr_slew_per_s` | `SRV_THSLEW_PER_S` |
 | `servo.pitch.min_pulse_us` | `SRV_PIT_MIN_US` |

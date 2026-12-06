@@ -16,6 +16,12 @@
  * @note Byte-oriented: a caller that wants a float serialises it. A typed API
  *       would need fifteen methods differing only in the size they write, and
  *       every one reimplemented on any other platform.
+ *
+ * @note Every value is an NVS blob. Firmware before the HAL wrote integers,
+ *       bools and strings as TYPED entries, which a blob read does not see, so
+ *       a configuration carried across the upgrade would silently revert to
+ *       defaults. begin() rewrites any typed entry in the namespace as a blob
+ *       holding the same bytes.
  */
 #ifndef ARDUFLITE_HAL_ESP32_KEY_VALUE_STORE_H
 #define ARDUFLITE_HAL_ESP32_KEY_VALUE_STORE_H
@@ -36,6 +42,9 @@ public:
     constexpr explicit Esp32KeyValueStore(const char* namespaceName) noexcept
         : _namespace(namespaceName) {}
 
+    /// Opens the namespace and converts typed entries to blobs (see above).
+    /// @return IoError if the namespace cannot be opened; Corrupt if it opened
+    ///         but an entry could not be converted, which then reads as absent.
     Status begin() override;
     Status read (const char* key, void* dst, std::size_t capacity, std::size_t& outLen) override;
     Status write(const char* key, const void* src, std::size_t len) override;
@@ -44,6 +53,8 @@ public:
     Status commit() override;
 
 private:
+    Status convertTypedEntries();
+
     const char* _namespace;
 };
 

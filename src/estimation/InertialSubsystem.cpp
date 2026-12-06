@@ -314,22 +314,24 @@ void InertialSubsystem::serviceDevices(hal::Clock::time_point now)
         if (device == nullptr) { continue; }
         DeviceRecovery& recovery = _recovery[i];
 
+        bool justRecovered = false;
         if (recovery.recovering || (recovery.failing && now >= recovery.nextAttempt))
         {
             const Status status = device->recover(now);
             recovery.recovering = (status == Status::Busy);
-            if (status == Status::Ok)
+            if (status != Status::Ok)
             {
-                recovery = DeviceRecovery{};
+                if (!recovery.recovering) { recovery.nextAttempt = now + kRecoveryRetry; }
+                continue;
             }
-            else if (!recovery.recovering)
-            {
-                recovery.nextAttempt = now + kRecoveryRetry;
-            }
-            continue;
+            recovery      = DeviceRecovery{};
+            justRecovered = true;
         }
 
-        if (++_sampleCounter[i] >= _sampleDivider[i])
+        // A part that has just recovered reports healthy, so it is sampled in
+        // this same tick: otherwise step 3 reads the data cached from before
+        // the failure, and step 7 re-seeds the attitude from it.
+        if (++_sampleCounter[i] >= _sampleDivider[i] || justRecovered)
         {
             _sampleCounter[i] = 0;
             (void)device->sample();   // health is read below; a failure is not fatal here

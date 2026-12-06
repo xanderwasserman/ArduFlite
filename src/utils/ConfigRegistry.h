@@ -365,50 +365,62 @@ struct ConfigRegistrar {
  * @param max_val      Maximum value
  * @param desc         Description string
  */
-#define CONFIG_FLOAT(key_macro, default_val, min_val, max_val, desc) \
+#define CONFIG_FLOAT_AS(key_macro, default_val, min_val, max_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::FLOAT, \
         ConfigValue{(float)(default_val)}, \
         ConfigValue{(float)(min_val)}, \
         ConfigValue{(float)(max_val)}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_FLOAT(key_macro, default_val, min_val, max_val, desc) CONFIG_FLOAT_AS(key_macro, default_val, min_val, max_val, desc, false)
+/// As CONFIG_FLOAT, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_FLOAT_REBOOT(key_macro, default_val, min_val, max_val, desc) CONFIG_FLOAT_AS(key_macro, default_val, min_val, max_val, desc, true)
 
 /**
  * @brief Register an int32 parameter.
  */
-#define CONFIG_INT(key_macro, default_val, min_val, max_val, desc) \
+#define CONFIG_INT_AS(key_macro, default_val, min_val, max_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::INT32, \
         ConfigValue{(int32_t)(default_val)}, \
         ConfigValue{(int32_t)(min_val)}, \
         ConfigValue{(int32_t)(max_val)}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_INT(key_macro, default_val, min_val, max_val, desc) CONFIG_INT_AS(key_macro, default_val, min_val, max_val, desc, false)
+/// As CONFIG_INT, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_INT_REBOOT(key_macro, default_val, min_val, max_val, desc) CONFIG_INT_AS(key_macro, default_val, min_val, max_val, desc, true)
 
 /**
  * @brief Register a uint8 parameter.
  */
-#define CONFIG_UINT8(key_macro, default_val, min_val, max_val, desc) \
+#define CONFIG_UINT8_AS(key_macro, default_val, min_val, max_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::UINT8, \
         ConfigValue{(uint8_t)(default_val)}, \
         ConfigValue{(uint8_t)(min_val)}, \
         ConfigValue{(uint8_t)(max_val)}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_UINT8(key_macro, default_val, min_val, max_val, desc) CONFIG_UINT8_AS(key_macro, default_val, min_val, max_val, desc, false)
+/// As CONFIG_UINT8, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_UINT8_REBOOT(key_macro, default_val, min_val, max_val, desc) CONFIG_UINT8_AS(key_macro, default_val, min_val, max_val, desc, true)
 
 /**
  * @brief Register a boolean parameter.
  */
-#define CONFIG_BOOL(key_macro, default_val, desc) \
+#define CONFIG_BOOL_AS(key_macro, default_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::BOOL, \
         ConfigValue{(bool)(default_val)}, \
         ConfigValue{false}, \
         ConfigValue{true}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_BOOL(key_macro, default_val, desc) CONFIG_BOOL_AS(key_macro, default_val, desc, false)
+/// As CONFIG_BOOL, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_BOOL_REBOOT(key_macro, default_val, desc) CONFIG_BOOL_AS(key_macro, default_val, desc, true)
 
 /**
  * @brief Register a string parameter.
@@ -416,13 +428,16 @@ struct ConfigRegistrar {
  * @param default_val  Default string value (max CONFIG_STRING_MAX_LEN-1 chars)
  * @param desc         Description string
  */
-#define CONFIG_STRING(key_macro, default_val, desc) \
+#define CONFIG_STRING_AS(key_macro, default_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::STRING, \
         ConfigValue{(const char*)(default_val)}, \
         ConfigValue{(const char*)""}, \
         ConfigValue{(const char*)""}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_STRING(key_macro, default_val, desc) CONFIG_STRING_AS(key_macro, default_val, desc, false)
+/// As CONFIG_STRING, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_STRING_REBOOT(key_macro, default_val, desc) CONFIG_STRING_AS(key_macro, default_val, desc, true)
 
 #endif // CONFIG_REGISTRY_H

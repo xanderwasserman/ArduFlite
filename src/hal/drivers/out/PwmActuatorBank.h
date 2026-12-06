@@ -35,6 +35,29 @@ struct PwmChannelTuning
     std::uint16_t frameRate_hz    = 50;
 };
 
+/// A hobby servo's travel, derived from the angles the config stores.
+struct ServoTravel
+{
+    PwmChannelTuning tuning{};
+    /// True when neutral ± deflection ran past the 0-180 degree sweep, so one
+    /// side was cut short to the servo's end stop.
+    bool limitedBySweep = false;
+};
+
+/**
+ * @brief Pulse window for a servo whose full ±1 command reaches ±deflection.
+ *
+ * Commands SCALE onto the travel: half stick is half the deflection. The
+ * window is neutral ± deflection, within the 0-180 degree sweep that minUs and
+ * maxUs span.
+ *
+ * @param minUs, maxUs     pulse widths at 0 and 180 degrees
+ * @param neutral_deg      surface neutral, degrees of sweep
+ * @param deflection_deg   travel either side of neutral at full command
+ */
+[[nodiscard]] ServoTravel servoTravelFromDegrees(std::uint16_t minUs, std::uint16_t maxUs,
+                                                 float neutral_deg, float deflection_deg) noexcept;
+
 class PwmActuator final : public device::Actuator
 {
 public:

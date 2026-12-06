@@ -26,6 +26,29 @@ constexpr float clampf(float v, float lo, float hi) noexcept
 
 } // namespace
 
+ServoTravel servoTravelFromDegrees(std::uint16_t minUs, std::uint16_t maxUs,
+                                   float neutral_deg, float deflection_deg) noexcept
+{
+    constexpr float kSweep_deg = 180.0f;
+    const float usPerDeg = static_cast<float>(maxUs - minUs) / kSweep_deg;
+    const auto  toUs = [&](float deg) {
+        return static_cast<std::uint16_t>(static_cast<float>(minUs) + deg * usPerDeg + 0.5f);
+    };
+
+    const float neutral = clampf(neutral_deg, 0.0f, kSweep_deg);
+    const float travel  = (deflection_deg > 0.0f) ? deflection_deg : 0.0f;
+    const float low     = neutral - travel;
+    const float high    = neutral + travel;
+
+    ServoTravel out;
+    out.limitedBySweep        = low < 0.0f || high > kSweep_deg;
+    out.tuning.minPulse_us     = toUs(clampf(low,  0.0f, kSweep_deg));
+    out.tuning.neutralPulse_us = toUs(neutral);
+    out.tuning.maxPulse_us     = toUs(clampf(high, 0.0f, kSweep_deg));
+    out.tuning.frameRate_hz    = 50;
+    return out;
+}
+
 // ── PwmActuator ─────────────────────────────────────────────────────────────
 
 Status PwmActuator::bind(hal::PwmOut& out, const PwmChannelTuning& tuning,

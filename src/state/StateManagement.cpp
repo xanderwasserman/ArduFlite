@@ -94,7 +94,8 @@ void handleFlightState()
 {
     // SINGLE-TASK ONLY: static locals below are not thread-safe.
     // handleFlightState() must be called exclusively from arduflite_loop().
-    static FlightState currentState    = PREFLIGHT;
+    // Starts from whatever arduflite_init() set: INFLIGHT after a watchdog reset.
+    static FlightState currentState    = getFlightState();
     static bool        lastLaunchSeen  = false;   // tracks rising edge for one-shot warnings
 
     MotionSignals motion = myIMU.state().motion;

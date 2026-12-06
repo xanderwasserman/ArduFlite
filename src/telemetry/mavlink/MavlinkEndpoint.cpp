@@ -66,10 +66,12 @@ MavlinkEndpoint::MavlinkEndpoint(hal::ByteStream& stream, StatusTextQueue* statu
 {
 }
 
-void MavlinkEndpoint::configure(const EndpointConfig& config, RebootHook reboot) noexcept
+void MavlinkEndpoint::configure(const EndpointConfig& config, RebootHook reboot,
+                                GroundStateHook groundState) noexcept
 {
-    _config = config;
-    _reboot = reboot;
+    _config      = config;
+    _reboot      = reboot;
+    _groundState = groundState;
     _scheduler.configure(config.intervals, config.budgetBitsPerSecond);
 }
 
@@ -428,7 +430,11 @@ const char* MavlinkEndpoint::writeRefusal(const TelemetryData& telemetry) const 
 {
     if (!_config.acceptWrites) { return "writes are disabled on this port"; }
 
-    switch (groundCommandBlock(telemetry.armed, static_cast<FlightState>(telemetry.flight_state)))
+    const GroundState state = (_groundState != nullptr)
+        ? _groundState()
+        : GroundState{ telemetry.armed, static_cast<FlightState>(telemetry.flight_state) };
+
+    switch (groundCommandBlock(state.armed, state.flightState))
     {
         case GroundBlock::Armed:    return "armed";
         case GroundBlock::InFlight: return "in flight";

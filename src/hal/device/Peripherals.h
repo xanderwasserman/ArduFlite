@@ -205,8 +205,9 @@ public:
      *
      * On the C3 this port is USB CDC and writes are buffered, so a watchdog
      * reset or a panic can discard whatever has not drained — including the
-     * lines that explain the reset. Logging flushes after every Error for
-     * exactly that reason.
+     * lines that explain the reset. Logging flushes after every Error logged
+     * from a background task for exactly that reason: a flush waits on the
+     * host, which a control task cannot afford.
      */
     virtual void flushOutput() = 0;
 

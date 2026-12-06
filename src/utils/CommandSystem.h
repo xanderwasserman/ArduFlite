@@ -59,15 +59,15 @@ struct SystemCommand
 
     // for CMD_SET_SETPOINT* commands
     /**
-     * @brief What the mixer produced, and WHICH quantity it is.
+     * @brief WHICH quantity the three values are.
      *
-     * The kind travels with the value on purpose. If the mixer picked a
-     * scaling from the flight mode and CommandSystem re-read the mode to pick a
-     * setter, that would be two reads of something that can change in between —
-     * and a rate-scaled setpoint could reach the attitude setter. The value
-     * says what it is, and the mode is consulted once.
+     * Sticks carries the pilot's raw sticks, -1..+1. CommandSystem mixes them
+     * into EVERY mode's setpoint, so whichever mode the controller is in — or
+     * falls into, as on an IMU failure — reads the sticks as they are now, not
+     * as they were the last time that mode was flown. The other kinds set one
+     * setpoint directly (the failsafe's attitude, the CLI).
      */
-    enum class SetpointKind : std::uint8_t { Attitude, Rate, Manual };
+    enum class SetpointKind : std::uint8_t { Attitude, Rate, Manual, Sticks };
 
     SetpointKind                    setpointKind = SetpointKind::Attitude;
     float                           setpointRoll  = 0.0f;

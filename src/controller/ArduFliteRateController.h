@@ -9,6 +9,7 @@
 #ifndef ARDU_FLITE_RATE_CONTROLLER_H
 #define ARDU_FLITE_RATE_CONTROLLER_H
 
+#include <cstdint>
 #include <mutex>
 
 #include "src/hal/platform/Mutex.h"
@@ -98,6 +99,7 @@ private:
     // Desired angular rates (set by the outer loop)
     AngularRateDps setpointRate{};
     AxisCommand    filteredRateOutput{};
+    std::uint32_t  nonFiniteOutputTicks = 0;   ///< current run of non-finite PID outputs
     float outputAlpha               = 0.1f;
 
     // PID controllers for each axis.

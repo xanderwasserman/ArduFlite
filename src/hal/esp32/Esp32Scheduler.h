@@ -53,6 +53,7 @@ public:
     void sleepFor(std::chrono::milliseconds d) override;
     void sleepUntil(std::uint64_t& lastWakeUs, std::chrono::milliseconds period) override;
     void yield() override;
+    [[nodiscard]] Priority currentPriority() const override;
 
 private:
     std::array<Esp32Task, kMaxTasks> _tasks{};

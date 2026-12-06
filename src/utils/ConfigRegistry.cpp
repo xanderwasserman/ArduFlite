@@ -636,17 +636,28 @@ bool ConfigRegistry::matchPattern(const char* pattern, const char* key) const {
 void ConfigRegistry::notifyObservers(const ConfigChange& change) {
     // Copy observers under lock, then notify outside lock
     std::vector<ConfigObserver> matchingObservers;
+    bool rebootToApply = false;
 
     {
         ensureMutex();
         RegistryLock lock(_mutex.load(std::memory_order_acquire));
         if (!lock.acquired()) return;
 
+        const auto param = _params.find(change.key);
+        rebootToApply = param != _params.end() && param->second.requiresReboot;
+
         for (const auto& [pattern, callback] : _observers) {
             if (matchPattern(pattern.c_str(), change.key.c_str())) {
                 matchingObservers.push_back(callback);
             }
         }
+    }
+
+    // Every writer — CLI, web, MAVLink — comes through here, so this is the one
+    // place a value read only at boot can say that the change is not live yet.
+    // Logged at WARN, so it also reaches a ground station as STATUSTEXT.
+    if (rebootToApply) {
+        LOG_WARN("Config: %s saved - reboot to apply.", change.key.c_str());
     }
 
     // Notify outside lock to prevent deadlocks

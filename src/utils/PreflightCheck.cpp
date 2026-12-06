@@ -38,8 +38,11 @@ PreflightResult runAllChecks(
     {
         LOG_WARN("=== Running Preflight Checks (INFLIGHT RE-ARM — reduced suite) ===");
 
-        // Only checks safe to run on a moving, airborne aircraft.
-        result.imuHealthy      = checkIMUHealth(imu);
+        // Only checks safe to run on a moving, airborne aircraft. MANUAL is
+        // what the aircraft falls back to when the IMU fails, so re-arming in
+        // it must not depend on the IMU.
+        const bool manual = controller != nullptr && controller->getMode() == MANUAL_MODE;
+        result.imuHealthy      = manual || checkIMUHealth(imu);
         result.receiverLinked  = checkReceiverLink(rcLink);
 
         // Bypass motion-dependent checks — aircraft is already flying.

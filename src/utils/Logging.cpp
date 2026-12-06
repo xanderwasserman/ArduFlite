@@ -72,14 +72,22 @@ public:
         // Errors are flushed immediately. The port is USB CDC on the C3, so a
         // watchdog reset or panic can discard buffered output — and the line
         // most worth keeping is the one written just before the reset.
-        // Non-error levels are left buffered: flushing at 500 Hz would stall
-        // the writing task on USB.
-        if (level == LogLevel::Error) { _console.flushOutput(); }
+        // Only from a background task: a flush waits for the host to read,
+        // and a control or sampling task that waits misses its deadline at the
+        // moment the fault is happening. Non-error levels are never flushed.
+        if (level == LogLevel::Error &&
+            arduflite::board::Board::instance().scheduler().currentPriority() <= kFlushPriority)
+        {
+            _console.flushOutput();
+        }
     }
 
     /// Longest single log line. Anything beyond this is truncated rather than
     /// overflowing; log lines are diagnostics, not a transport.
     static constexpr std::size_t kMaxLine = 256;
+
+    /// Highest priority that may wait on the console: the background tasks.
+    static constexpr arduflite::hal::Priority kFlushPriority = arduflite::hal::Priority::Cli;
 
 private:
     arduflite::device::Console& _console;

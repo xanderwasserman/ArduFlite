@@ -104,67 +104,66 @@ CONFIG_FLOAT(CONFIG_KEY_MIX_YAW_FROM_ROLL,   0.10f,  0.0f,  0.5f,   "SAFE roll->
 // ═══════════════════════════════════════════════════════════════════════════
 
 // Wing/airframe geometry (0=CONVENTIONAL, 1=DELTA_WING, 2=V_TAIL)
-CONFIG_INT(CONFIG_KEY_SERVO_WING_DESIGN,   0,     0,    2,    "Wing design (0=Conventional, 1=Delta, 2=V-Tail)");
-CONFIG_BOOL(CONFIG_KEY_SERVO_DUAL_AILERONS, true,       "Use dual ailerons (vs single)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_WING_DESIGN,   0,     0,    2,    "Wing design (0=Conventional, 1=Delta, 2=V-Tail)");
 
-CONFIG_FLOAT(CONFIG_KEY_SERVO_MAX_SLEW_DPS, 500.0f, 100.0f, 1000.0f, "Max servo slew rate (deg/s)");
-CONFIG_FLOAT(CONFIG_KEY_SERVO_MAX_THR_SLEW_PER_S, 1.0f,   0.1f,   5.0f,    "Max throttle slew rate (range/s)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_SERVO_MAX_SLEW_DPS, 500.0f, 100.0f, 1000.0f, "Max servo slew rate (deg/s)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_SERVO_MAX_THR_SLEW_PER_S, 1.0f,   0.1f,   5.0f,    "Max throttle slew rate (range/s)");
 
 // Pitch servo
-CONFIG_INT(CONFIG_KEY_SERVO_PITCH_MIN_US,      500,   500,  1000, "Pitch servo min pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_PITCH_MAX_US,      2500,  2000, 2500, "Pitch servo max pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_PITCH_NEUTRAL_DEG,  90,    0,    180,  "Pitch servo neutral angle (deg)");
-CONFIG_INT(CONFIG_KEY_SERVO_PITCH_DEFL_DEG,     80,    10,   90,   "Pitch servo max deflection (deg)");
-CONFIG_BOOL(CONFIG_KEY_SERVO_PITCH_INV,     true,        "Pitch servo invert direction");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_PITCH_MIN_US,      500,   500,  1000, "Pitch servo min pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_PITCH_MAX_US,      2500,  2000, 2500, "Pitch servo max pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_PITCH_NEUTRAL_DEG,  90,    0,    180,  "Pitch servo neutral angle (deg)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_PITCH_DEFL_DEG,     80,    10,   90,   "Pitch servo max deflection (deg)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_SERVO_PITCH_INV,     true,        "Pitch servo invert direction");
 
 // Yaw servo
-CONFIG_INT(CONFIG_KEY_SERVO_YAW_MIN_US,      500,   500,  1000, "Yaw servo min pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_YAW_MAX_US,      2500,  2000, 2500, "Yaw servo max pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_YAW_NEUTRAL_DEG,  90,    0,    180,  "Yaw servo neutral angle (deg)");
-CONFIG_INT(CONFIG_KEY_SERVO_YAW_DEFL_DEG,     80,    10,   90,   "Yaw servo max deflection (deg)");
-CONFIG_BOOL(CONFIG_KEY_SERVO_YAW_INV,     false,       "Yaw servo invert direction");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_YAW_MIN_US,      500,   500,  1000, "Yaw servo min pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_YAW_MAX_US,      2500,  2000, 2500, "Yaw servo max pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_YAW_NEUTRAL_DEG,  90,    0,    180,  "Yaw servo neutral angle (deg)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_YAW_DEFL_DEG,     80,    10,   90,   "Yaw servo max deflection (deg)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_SERVO_YAW_INV,     false,       "Yaw servo invert direction");
 
 // Left aileron
-CONFIG_INT(CONFIG_KEY_SERVO_LAIL_MIN_US,      500,   500,  1000, "Left aileron min pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_LAIL_MAX_US,      2500,  2000, 2500, "Left aileron max pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_LAIL_NEUTRAL_DEG,  90,    0,    180,  "Left aileron neutral angle (deg)");
-CONFIG_INT(CONFIG_KEY_SERVO_LAIL_DEFL_DEG,     80,    10,   90,   "Left aileron max deflection (deg)");
-CONFIG_BOOL(CONFIG_KEY_SERVO_LAIL_INV,     true,        "Left aileron invert direction");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_LAIL_MIN_US,      500,   500,  1000, "Left aileron min pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_LAIL_MAX_US,      2500,  2000, 2500, "Left aileron max pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_LAIL_NEUTRAL_DEG,  90,    0,    180,  "Left aileron neutral angle (deg)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_LAIL_DEFL_DEG,     80,    10,   90,   "Left aileron max deflection (deg)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_SERVO_LAIL_INV,     true,        "Left aileron invert direction");
 
 // Right aileron
-CONFIG_INT(CONFIG_KEY_SERVO_RAIL_MIN_US,      500,   500,  1000, "Right aileron min pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_RAIL_MAX_US,      2500,  2000, 2500, "Right aileron max pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_RAIL_NEUTRAL_DEG,  90,    0,    180,  "Right aileron neutral angle (deg)");
-CONFIG_INT(CONFIG_KEY_SERVO_RAIL_DEFL_DEG,     80,    10,   90,   "Right aileron max deflection (deg)");
-CONFIG_BOOL(CONFIG_KEY_SERVO_RAIL_INV,     false,       "Right aileron invert direction");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_RAIL_MIN_US,      500,   500,  1000, "Right aileron min pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_RAIL_MAX_US,      2500,  2000, 2500, "Right aileron max pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_RAIL_NEUTRAL_DEG,  90,    0,    180,  "Right aileron neutral angle (deg)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_RAIL_DEFL_DEG,     80,    10,   90,   "Right aileron max deflection (deg)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_SERVO_RAIL_INV,     false,       "Right aileron invert direction");
 
 // Throttle
-CONFIG_INT(CONFIG_KEY_SERVO_THR_MIN_US,  1000, 500,  1500, "Throttle min pulse (us)");
-CONFIG_INT(CONFIG_KEY_SERVO_THR_MAX_US,  2000, 1500, 2500, "Throttle max pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_THR_MIN_US,  1000, 500,  1500, "Throttle min pulse (us)");
+CONFIG_INT_REBOOT(CONFIG_KEY_SERVO_THR_MAX_US,  2000, 1500, 2500, "Throttle max pulse (us)");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // IMU Configuration
 // ═══════════════════════════════════════════════════════════════════════════
 
-CONFIG_FLOAT(CONFIG_KEY_IMU_ACCEL_ALPHA,    0.02f,  0.001f, 1.0f,   "Accelerometer low-pass filter alpha");
-CONFIG_FLOAT(CONFIG_KEY_IMU_GYRO_ALPHA,     0.4f,   0.001f, 1.0f,   "Gyroscope low-pass filter alpha");
-CONFIG_FLOAT(CONFIG_KEY_IMU_MAG_ALPHA,      0.04f,  0.001f, 1.0f,   "Magnetometer low-pass filter alpha");
-CONFIG_FLOAT(CONFIG_KEY_IMU_ALTI_ALPHA,     0.10f,  0.001f, 0.50f, "Altimeter low-pass filter alpha (at 50 Hz baro rate; 0.10 → τ≈200ms)");
-CONFIG_FLOAT(CONFIG_KEY_IMU_MADGWICK_BETA,  0.1f,   0.01f, 1.0f,   "Madgwick filter beta (gyro/accel trust)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_ACCEL_ALPHA,    0.02f,  0.001f, 1.0f,   "Accelerometer low-pass filter alpha");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_GYRO_ALPHA,     0.4f,   0.001f, 1.0f,   "Gyroscope low-pass filter alpha");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_MAG_ALPHA,      0.04f,  0.001f, 1.0f,   "Magnetometer low-pass filter alpha");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_ALTI_ALPHA,     0.10f,  0.001f, 0.50f, "Altimeter low-pass filter alpha (at 50 Hz baro rate; 0.10 → τ≈200ms)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_MADGWICK_BETA,  0.1f,   0.01f, 1.0f,   "Madgwick filter beta (gyro/accel trust)");
 // Off by design, not pending. A magnetometer that is FITTED is a board fact;
 // whether it is TRUSTED in the fusion loop is a separate judgement, and today
 // the answer is no - nothing consumes heading, while an uncalibrated field
 // steals accelerometer authority from roll and pitch. See ADR-055.
-CONFIG_BOOL(CONFIG_KEY_IMU_FUSE_MAG,       false,          "Fuse magnetometer into attitude (9-axis). Needs hard-iron calibration first");
-CONFIG_FLOAT(CONFIG_KEY_IMU_MAX_ACCEL_G,    16.0f,  4.0f,  16.0f,  "Max valid accelerometer magnitude (g)");
-CONFIG_FLOAT(CONFIG_KEY_IMU_MAX_GYRO_DPS,   2000.0f, 250.0f, 2000.0f, "Max valid gyroscope rate (deg/s)");
-CONFIG_UINT8(CONFIG_KEY_IMU_FAIL_THRESHOLD, 5,      1,     20,     "Consecutive failures before unhealthy");
-CONFIG_FLOAT(CONFIG_KEY_IMU_GYRO_BIAS_MAX_DPS,  5.0f,   1.0f,  20.0f,  "Max acceptable gyro bias (deg/s)");
-CONFIG_FLOAT(CONFIG_KEY_IMU_EXPECTED_G,     1.0f,   0.9f,  1.1f,   "Expected gravity magnitude (g)");
-CONFIG_FLOAT(CONFIG_KEY_IMU_GRAVITY_TOL_G,    0.15f,  0.05f, 0.3f,   "Gravity reading tolerance (g)");
-CONFIG_FLOAT(CONFIG_KEY_IMU_LAUNCH_ACCEL_G,   0.10f,  0.05f, 2.0f,   "Launch: accel deviation from 1 g (g; reboot to apply)");
-CONFIG_FLOAT(CONFIG_KEY_IMU_LAUNCH_GYRO_DPS,  15.0f,  5.0f,  149.0f, "Launch: rotation rate (deg/s; reboot to apply)");
-CONFIG_INT(CONFIG_KEY_IMU_LAUNCH_MS,          50,     10,    1000,   "Launch: how long the motion must last (ms; reboot to apply)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_IMU_FUSE_MAG,       false,          "Fuse magnetometer into attitude (9-axis). Needs hard-iron calibration first");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_MAX_ACCEL_G,    16.0f,  4.0f,  16.0f,  "Max valid accelerometer magnitude (g)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_MAX_GYRO_DPS,   2000.0f, 250.0f, 2000.0f, "Max valid gyroscope rate (deg/s)");
+CONFIG_UINT8_REBOOT(CONFIG_KEY_IMU_FAIL_THRESHOLD, 5,      1,     20,     "Consecutive failures before unhealthy");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_GYRO_BIAS_MAX_DPS,  5.0f,   1.0f,  20.0f,  "Max acceptable gyro bias (deg/s)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_EXPECTED_G,     1.0f,   0.9f,  1.1f,   "Expected gravity magnitude (g)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_GRAVITY_TOL_G,    0.15f,  0.05f, 0.3f,   "Gravity reading tolerance (g)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_LAUNCH_ACCEL_G,   0.10f,  0.05f, 2.0f,   "Launch: accel deviation from 1 g (g; reboot to apply)");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_IMU_LAUNCH_GYRO_DPS,  15.0f,  5.0f,  149.0f, "Launch: rotation rate (deg/s; reboot to apply)");
+CONFIG_INT_REBOOT(CONFIG_KEY_IMU_LAUNCH_MS,          50,     10,    1000,   "Launch: how long the motion must last (ms; reboot to apply)");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Failsafe Configuration
@@ -179,8 +178,8 @@ CONFIG_UINT8(CONFIG_KEY_FS_MIN_LQ_ARM_PCT, 50,    20,    100,   "Min link qualit
 // CRSF Receiver Configuration
 // ═══════════════════════════════════════════════════════════════════════════
 
-CONFIG_FLOAT(CONFIG_KEY_CRSF_TRI_LOW,  0.33f, 0.1f, 0.4f, "TriState switch low threshold");
-CONFIG_FLOAT(CONFIG_KEY_CRSF_TRI_HIGH, 0.66f, 0.6f, 0.9f, "TriState switch high threshold");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_CRSF_TRI_LOW,  0.33f, 0.1f, 0.4f, "TriState switch low threshold");
+CONFIG_FLOAT_REBOOT(CONFIG_KEY_CRSF_TRI_HIGH, 0.66f, 0.6f, 0.9f, "TriState switch high threshold");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // System Configuration
@@ -192,19 +191,19 @@ CONFIG_STRING(CONFIG_KEY_SYS_AIRCRAFT_NAME, "ArduFlite", "Aircraft name for tele
 // Web Server Configuration
 // ═══════════════════════════════════════════════════════════════════════════
 
-CONFIG_BOOL(CONFIG_KEY_WEB_ENABLED, false, "Enable WiFi AP and web server");
-CONFIG_STRING(CONFIG_KEY_WEB_AP_SSID, "ArduFlite", "WiFi AP name (SSID)");
-CONFIG_STRING(CONFIG_KEY_WEB_AP_PASS, "arduflite", "WiFi AP password (8+ characters; set before field use)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_WEB_ENABLED, false, "Enable WiFi AP and web server");
+CONFIG_STRING_REBOOT(CONFIG_KEY_WEB_AP_SSID, "ArduFlite", "WiFi AP name (SSID)");
+CONFIG_STRING_REBOOT(CONFIG_KEY_WEB_AP_PASS, "arduflite", "WiFi AP password (8+ characters; set before field use)");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // MAVLink Configuration
 // ═══════════════════════════════════════════════════════════════════════════
 
-CONFIG_UINT8(CONFIG_KEY_MAV_SYSID,         1,     1,    250,     "MAVLink system ID (reboot to apply)");
-CONFIG_BOOL(CONFIG_KEY_MAV_UART_ENABLED,   false, "MAVLink on the telemetry UART (reboot to apply)");
-CONFIG_INT(CONFIG_KEY_MAV_UART_BAUD,       57600, 9600, 921600,  "Telemetry UART baud, matching the radio (reboot to apply)");
-CONFIG_INT(CONFIG_KEY_MAV_UART_MAX_BPS,    4800,  1200, 1000000, "Telemetry UART send budget, bits/s (reboot to apply)");
-CONFIG_BOOL(CONFIG_KEY_MAV_UART_WRITES,    false, "Accept parameter writes and commands over the telemetry UART (reboot to apply)");
+CONFIG_UINT8_REBOOT(CONFIG_KEY_MAV_SYSID,         1,     1,    250,     "MAVLink system ID (reboot to apply)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_MAV_UART_ENABLED,   false, "MAVLink on the telemetry UART (reboot to apply)");
+CONFIG_INT_REBOOT(CONFIG_KEY_MAV_UART_BAUD,       57600, 9600, 921600,  "Telemetry UART baud, matching the radio (reboot to apply)");
+CONFIG_INT_REBOOT(CONFIG_KEY_MAV_UART_MAX_BPS,    4800,  1200, 1000000, "Telemetry UART send budget, bits/s (reboot to apply)");
+CONFIG_BOOL_REBOOT(CONFIG_KEY_MAV_UART_WRITES,    false, "Accept parameter writes and commands over the telemetry UART (reboot to apply)");
 
 #endif // CONFIG_SCHEMA_IMPL
 

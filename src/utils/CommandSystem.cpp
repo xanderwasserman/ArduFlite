@@ -91,6 +91,14 @@ void CommandSystem::processCommands(ArduFliteController* controller, arduflite::
         {
             case CMD_RESET:
             {
+                // Checked here as well as at each source, as for calibration:
+                // the request may have been queued on state that has changed.
+                if (controller != nullptr &&
+                    groundCommandBlock(controller->isArmed(), getFlightState()) != GroundBlock::None)
+                {
+                    LOG_ERR("Reboot refused: armed or in flight.");
+                    break;
+                }
                 LOG_DBG("Processing RESET command...");
                 arduflite::board::Board::instance().system().reboot();
                 break;
@@ -158,12 +166,15 @@ void CommandSystem::processCommands(ArduFliteController* controller, arduflite::
 
                 if (controller != nullptr)
                 {
-                    // Dispatch on what the value IS, not on what the mode is
-                    // now. The mixer already scaled it for one interpretation;
-                    // delivering it as a different one is how a deg/s value ends
-                    // up on a servo.
+                    // Dispatch on what the value IS, never on the mode: a value
+                    // scaled for one interpretation and delivered as another is
+                    // how a deg/s value ends up on a servo.
                     switch (cmd.setpointKind)
                     {
+                        case SystemCommand::SetpointKind::Sticks:
+                            ControlMixer::applySticks(*controller,
+                                toAxisCommand(cmd.setpointRoll, cmd.setpointPitch, cmd.setpointYaw));
+                            break;
                         case SystemCommand::SetpointKind::Attitude:
                             controller->setAttitudeSetpoint(
                                 AttitudeDeg{ cmd.setpointRoll, cmd.setpointPitch, cmd.setpointYaw });

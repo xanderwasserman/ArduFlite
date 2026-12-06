@@ -26,9 +26,8 @@ constexpr float clamp1(float v) noexcept
 SurfaceCommands AirframeMixer::mix(WingDesign design,
                                    float roll, float pitch, float yaw) noexcept
 {
-    // NaN/Inf guard. Holding the last position is the Actuator's job —
-    // stage() ignores non-finite input — so the mixer only has to avoid
-    // propagating the poison.
+    // NaN/Inf guard: a non-finite axis centres every surface. The result is
+    // always finite, so nothing downstream has to decide what NaN means.
     if (!std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw))
     {
         return {};

@@ -374,8 +374,7 @@ Two properties worth calling out:
   the list and costs altitude; it does not stop the gyro from flying the aircraft.
   Today `ArdufliteApp.cpp:233` does `while (1);` when the IMU fails. With `Status`, the caller can distinguish
   `NotPresent` from `IoError` and choose: on a normal boot, refuse to arm; on a
-  watchdog recovery, go straight to `MANUAL_MODE` (the existing behaviour, now
-  expressible without a special case).
+  watchdog recovery, go straight to `MANUAL_MODE`, which needs no IMU.
 
 ### Boot inventory
 

@@ -30,6 +30,17 @@ public:
 
     virtual ~I2cBus() = default;
 
+    /**
+     * @brief Start the bus, idle and released.
+     *
+     * A reset of this MCU does not reset the devices on the bus. One reset
+     * mid-transfer can be left holding SDA low, waiting for clocks that never
+     * come, and then answers the next transaction with garbage. begin() must
+     * clock such a device free (the I2C bus-clear procedure: up to nine SCL
+     * pulses, then a STOP) before any device is addressed.
+     *
+     * @return Status::IoError if the bus cannot be brought up or released.
+     */
     virtual Status begin(std::uint32_t clockHz) = 0;
 
     /// Handles are carved out at composition time and live as long as the bus.

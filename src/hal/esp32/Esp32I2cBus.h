@@ -52,6 +52,9 @@ public:
     constexpr Esp32I2cBus(std::int8_t sda, std::int8_t scl) noexcept
         : _sda(sda), _scl(scl) {}
 
+    /// Starts Wire, then runs the I2C controller's hardware bus-clear through
+    /// ESP-IDF's i2c_master_bus_reset() to release a device a warm reset left
+    /// mid-transfer (I2cBus::begin() contract).
     Status begin(std::uint32_t clockHz) override;
 
     Result<RegisterDevice*> openDevice(std::uint8_t address7bit) override;

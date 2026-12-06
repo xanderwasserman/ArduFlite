@@ -3896,3 +3896,32 @@ The table order is the parameter index, so it is stable for a given schema.
 String keys are not exposed: MAVLink parameters are numeric, and one of them is
 the WiFi password. Integer values use the C-cast encoding, advertised in
 `AUTOPILOT_VERSION`.
+
+## ADR-070 — `I2cBus::begin()` releases a bus a warm reset left mid-transfer
+
+**Status:** Accepted.
+
+A reset of the MCU does not reset the I2C devices on its bus. The IMU task
+reads at 500 Hz, so a warm reset (USB reset, watchdog, `reset`) often lands
+mid-transfer. The device is left part-way through a byte, holding SDA, and
+answers the next transaction with garbage. Measured on the Lolin: 2 of 12 warm
+resets read the MPU-6500's `WHO_AM_I` as `0x00`, the IMU was disabled, and the
+board fell back to MANUAL_MODE. The BMP280, probed after it, was always fine:
+the MPU probe's own clocks evidently released the bus. A power cycle resets the
+device too, so a normal battery boot is unaffected, but a watchdog reset in
+flight is exactly a warm reset.
+
+**Decision.** Releasing the bus is part of the portable contract, not an ESP32
+detail: `hal::I2cBus::begin()` must clock a stuck device free (the I2C
+bus-clear procedure) before any device is addressed. Drivers and `Board` stay
+unaware of it.
+
+Each port implements it with its platform's facility. On ESP32 that is ESP-IDF's
+`i2c_master_bus_reset()`, which runs the controller's hardware bus-clear (nine
+SCL pulses) and waits for it to finish. `i2c_new_master_bus()`, which
+`Wire.begin()` uses, does not do this, so `Esp32I2cBus::begin()` calls the reset
+straight after starting `Wire`. It reaches the controller through
+`i2cBusHandle()`, the handle accessor arduino-esp32 exposes for this purpose; the
+ESP-IDF types stay in `Esp32I2cBus.cpp`. A failure is `Status::IoError`, which
+`Board::begin()` already treats as fatal for the bus.
+

@@ -411,6 +411,8 @@ public:
 class I2cBus {
 public:
     virtual ~I2cBus() = default;
+    // Leaves the bus idle and released: a device a warm reset left mid-transfer
+    // is clocked free (bus clear) before anything is addressed. ADR-070.
     virtual Status begin(uint32_t clockHz) = 0;
     // Handles are carved out at composition time and live as long as the bus.
     virtual Result<RegisterDevice*> openDevice(uint8_t address7bit) = 0;

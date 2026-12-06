@@ -10,11 +10,25 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <driver/i2c_master.h>
+#include <esp32-hal-i2c.h>
+#include <esp_idf_version.h>
 
 #include <cstdio>
 #include <mutex>
 
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 4, 0)
+#error "Esp32I2cBus needs ESP-IDF 5.4 or later (arduino-esp32 3.2+) for I2C bus recovery"
+#endif
+
 namespace arduflite::hal::esp32 {
+
+namespace {
+
+/// The I2C controller behind the Arduino `Wire` object.
+constexpr std::uint8_t kWirePort = 0;
+
+} // namespace
 
 // ── Esp32I2cDevice ──────────────────────────────────────────────────────────
 
@@ -46,6 +60,10 @@ Status Esp32I2cBus::begin(std::uint32_t clockHz)
     ARDUFLITE_TRY(_mutex.begin());
 
     if (!Wire.begin(_sda, _scl)) { return Status::IoError; }
+
+    auto* handle = static_cast<i2c_master_bus_handle_t>(i2cBusHandle(kWirePort));
+    if (handle == nullptr || i2c_master_bus_reset(handle) != ESP_OK) { return Status::IoError; }
+
     Wire.setClock(clockHz);
     _started = true;
     return Status::Ok;

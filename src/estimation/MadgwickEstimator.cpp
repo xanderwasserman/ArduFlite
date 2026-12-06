@@ -242,13 +242,16 @@ EulerAnglesDeg MadgwickEstimator::euler_deg() const
     const float qw = _q.w, qx = _q.x, qy = _q.y, qz = _q.z;
 
     EulerAnglesDeg euler{};
-    euler.roll  = std::atan2(qw * qx + qy * qz, 0.5f - qx * qx - qy * qy) * units::kRadToDeg;
+    const float rollSin = qw * qx + qy * qz;          // cos(pitch)·sin(roll) / 2
+    const float rollCos = 0.5f - qx * qx - qy * qy;   // cos(pitch)·cos(roll) / 2
+    euler.roll = std::atan2(rollSin, rollCos) * units::kRadToDeg;
 
-    // asin's domain is [-1, 1]; a quaternion one ulp off unit length can push
-    // the argument outside it and produce NaN at exactly 90 degrees of pitch.
-    const float pitchArgument = -2.0f * (qx * qz - qw * qy);
-    euler.pitch = std::asin(pitchArgument < -1.0f ? -1.0f
-                          : (pitchArgument > 1.0f ? 1.0f : pitchArgument)) * units::kRadToDeg;
+    // Pitch as atan2(sin, cos), not asin(sin): asin is ill-conditioned near
+    // ±90°, where one float ulp below 1.0 already reads 0.02° short, and it
+    // returns NaN for an argument a rounding error past ±1.
+    const float pitchSin = qw * qy - qx * qz;
+    const float pitchCos = std::sqrt(rollSin * rollSin + rollCos * rollCos);
+    euler.pitch = std::atan2(pitchSin, pitchCos) * units::kRadToDeg;
 
     // Signed, like roll and pitch, and like the attitude setpoint domain.
     euler.yaw = std::atan2(qx * qy + qw * qz, 0.5f - qy * qy - qz * qz) * units::kRadToDeg;

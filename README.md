@@ -35,8 +35,13 @@ ArduFlite is a highly modular and real-time flight control framework designed fo
     when toggled: a switch left on at power-up does nothing.
 - **Failsafe**  
   - On link loss: throttle cut, forced ATTITUDE_MODE, and a configured bank and
-    pitch for a contained spiral descent. The three are one action — a partial
+    pitch for a contained spiral descent. They are one action — a partial
     failsafe is reported as an error rather than logged as success.
+  - If the IMU has failed, the aircraft stays in MANUAL_MODE through a failsafe
+    or a mode switch: the mode asked for is the one restored when it recovers.
+    A failsafe then centres the surfaces rather than holding the last sticks.
+  - When the link returns, the previous mode is restored and every mode's
+    setpoint takes the sticks as they are; the throttle cut stays on.
 
 ### 3. Estimation
 

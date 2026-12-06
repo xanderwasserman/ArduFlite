@@ -9,6 +9,7 @@
 #ifndef ARDU_FLITE_CONTROLLER_H
 #define ARDU_FLITE_CONTROLLER_H
 
+#include "src/controller/ControllerLock.h"
 #include "src/controller/ImuFailover.h"
 #include "src/core/FlightTypes.h"
 #include "src/estimation/InertialSubsystem.h"
@@ -30,6 +31,7 @@
 #include "src/hal/platform/Watchdog.h"
 
 #include <atomic>
+#include <optional>
 
 // Forward declaration
 namespace arduflite::device { class RcLink; }
@@ -187,6 +189,20 @@ public:
     void setManualCommand(AxisCommand command);
 
     /**
+     * @brief Write every mode's pilot setpoint in one critical section.
+     *
+     * The stick path: one lock per RC update instead of one per slot, so the
+     * control loops' non-blocking reads miss it less often.
+     *
+     * @param attitude attitude setpoint, deg; left unchanged when empty
+     * @param rate     rate setpoint, deg/s; left unchanged when empty
+     * @param manual   MANUAL_MODE surface demand, normalised -1..+1
+     */
+    void setPilotSetpoints(const std::optional<AttitudeDeg>& attitude,
+                           const std::optional<AngularRateDps>& rate,
+                           AxisCommand manual);
+
+    /**
      * @brief Sets the pilot-provided roll rate setpoint in Rate mode.
      *
      * In RATE_MODE, the pilot directly provides angular rate setpoints.
@@ -224,6 +240,8 @@ public:
      * @brief Sets the operating mode.
      *
      * This method switches between ATTITUDE_MODE, RATE_MODE and MANUAL_MODE.
+     * While the IMU is failed the aircraft stays in MANUAL_MODE, and the mode
+     * asked for is the one restored when the IMU recovers.
      *
      * @param mode The mode to set.
      */
@@ -413,7 +431,7 @@ private:
     /// only with a high-water-mark measurement to back it up.
     /// Bounded wait for the control loops: long enough to ride out normal
     /// contention, short enough that a held lock cannot stall a 500 Hz loop.
-    static constexpr std::chrono::milliseconds kLockTimeout{ 5 };
+    static constexpr std::chrono::milliseconds kLockTimeout = arduflite::controller::kWriterLockTimeout;
 
     static constexpr std::uint32_t kOuterStackBytes = 4096;
     static constexpr std::uint32_t kInnerStackBytes = 4096;

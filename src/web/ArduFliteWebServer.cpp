@@ -21,6 +21,7 @@
 #include "src/core/FlightTypes.h"
 #include "src/estimation/InertialSubsystem.h"
 #include "src/state/StateManagement.h"
+#include "src/state/GroundSafety.h"
 #include "src/telemetry/flash/ArduFliteFlashTelemetry.h"
 #include "include/ConfigKeys.h"
 
@@ -409,12 +410,7 @@ void ArduFliteWebServer::handleConfigSet()
         return;
     }
 
-    // Block configuration changes while armed — modifying PID gains in flight is unsafe.
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before changing configuration");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("changing configuration")) return;
 
     String key = uri.substring(12);
     if (key.isEmpty())
@@ -498,11 +494,7 @@ void ArduFliteWebServer::handleConfigReset()
 {
     if (!isMutationAuthorized()) return;
 
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before resetting configuration");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("resetting configuration")) return;
     LOG_INF("Web: Resetting all config to defaults");
     ConfigRegistry::instance().resetAll();
     ConfigPersistence::saveIfDirty();
@@ -533,11 +525,7 @@ void ArduFliteWebServer::handleConfigImport()
 {
     if (!isMutationAuthorized()) return;
 
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before importing configuration");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("importing configuration")) return;
 
     if (!_server->hasArg("plain"))
     {
@@ -569,11 +557,7 @@ void ArduFliteWebServer::handleConfigReboot()
 {
     if (!isMutationAuthorized()) return;
 
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before rebooting");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("rebooting")) return;
     LOG_INF("Web: Reboot requested");
     sendJson(200, "{\"ok\":true,\"message\":\"Rebooting...\"}");
 
@@ -684,11 +668,7 @@ void ArduFliteWebServer::handleCalibrate()
 {
     if (!isMutationAuthorized()) return;
 
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before calibrating");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("calibrating")) return;
     LOG_INF("Web: IMU calibration requested");
 
     // Push calibration command through CommandSystem (thread-safe)
@@ -705,11 +685,7 @@ void ArduFliteWebServer::handleCalibrate()
 
 void ArduFliteWebServer::handleFlashList()
 {
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before accessing flash logs");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("accessing flash logs")) return;
     if (_flashTelemetry && _flashTelemetry->isLogging())
     {
         sendError(423, "Locked: stop logging before accessing flash logs");
@@ -759,11 +735,7 @@ void ArduFliteWebServer::handleFlashList()
 
 void ArduFliteWebServer::handleFlashGet()
 {
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before downloading flash logs");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("downloading flash logs")) return;
     if (_flashTelemetry && _flashTelemetry->isLogging())
     {
         sendError(423, "Locked: stop logging before downloading flash logs");
@@ -832,11 +804,7 @@ void ArduFliteWebServer::handleFlashDelete()
 {
     if (!isMutationAuthorized()) return;
 
-    if (_controller && _controller->isArmed())
-    {
-        sendError(423, "Locked: disarm before deleting flash logs");
-        return;
-    }
+    if (rejectUnsafeGroundCommand("deleting flash logs")) return;
     if (_flashTelemetry && _flashTelemetry->isLogging())
     {
         sendError(423, "Locked: stop logging before deleting flash logs");
@@ -952,6 +920,27 @@ void ArduFliteWebServer::sendError(int code, const char* message)
     char buf[128];
     snprintf(buf, sizeof(buf), "{\"error\":\"%s\"}", message);
     sendJson(code, buf);
+}
+
+bool ArduFliteWebServer::rejectUnsafeGroundCommand(const char* action)
+{
+    // The same rule as the CLI and MAVLink (GroundSafety.h): armed, or in
+    // flight even when disarmed, refuses anything that changes the aircraft.
+    const bool armed = (_controller != nullptr) && _controller->isArmed();
+    char message[96]{};
+    switch (groundCommandBlock(armed, getFlightState()))
+    {
+        case GroundBlock::Armed:
+            snprintf(message, sizeof(message), "Locked: disarm before %s", action);
+            break;
+        case GroundBlock::InFlight:
+            snprintf(message, sizeof(message), "Locked: in flight - land before %s", action);
+            break;
+        case GroundBlock::None:
+            return false;
+    }
+    sendError(423, message);
+    return true;
 }
 
 bool ArduFliteWebServer::isMutationAuthorized()

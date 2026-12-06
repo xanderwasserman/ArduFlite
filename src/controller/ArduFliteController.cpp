@@ -37,6 +37,14 @@ namespace
 /// acquire skips the tick and reuses the last good value. Zero maps to a plain
 /// try_lock() in Esp32Mutex.
 constexpr std::chrono::milliseconds kHotPathLockTimeout{ 0 };
+
+/// Every pilot-input setter waits kLockTimeout and, on a miss, says so the same
+/// way: a dropped input is never silent. They run on the main loop, at most at
+/// the RC frame rate, so a persistent miss is visible without flooding.
+void warnDropped(const char* what)
+{
+    arduflite::controller::warnWriterLockMissed("Controller", what);
+}
 }
 
 /**
@@ -132,10 +140,29 @@ ArduFliteController::ArduFliteController(arduflite::estimation::InertialSubsyste
  */
 void ArduFliteController::setMode(ArduFliteMode newMode)
 {
+    bool deferred = false;
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
-        mode = newMode;
+        if (!static_cast<bool>(lock)) { warnDropped("mode change"); return; }
+
+        // While the IMU is failed the aircraft stays in MANUAL_MODE: no request,
+        // the pilot's switch or a failsafe, may put it back on a dead sensor.
+        // The request is what recovery restores instead.
+        if (imuFailover.active())
+        {
+            savedModeBeforeImuFailure = newMode;
+            deferred = (newMode != MANUAL_MODE);
+        }
+        else
+        {
+            mode = newMode;
+        }
+    }
+
+    if (deferred)
+    {
+        LOG_WARN("IMU failed - staying in MANUAL_MODE; mode %d applies when it recovers",
+                 static_cast<int>(newMode));
     }
 }
 
@@ -169,7 +196,7 @@ void ArduFliteController::setAttitudeSetpoint(AttitudeDeg setpointDeg)
 {
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
+        if (!static_cast<bool>(lock)) { warnDropped("attitude setpoint"); return; }
         pilotAttitudeSetpoint   = setpointDeg;
     }
 
@@ -192,7 +219,7 @@ void ArduFliteController::setAttitudeSetpointAxis(uint8_t axis, float value)
 
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
+        if (!static_cast<bool>(lock)) { warnDropped("attitude setpoint"); return; }
         switch(axis) {
             case 0: pilotAttitudeSetpoint.roll  = value; break;
             case 1: pilotAttitudeSetpoint.pitch = value; break;
@@ -215,19 +242,32 @@ void ArduFliteController::setAttitudeSetpointAxis(uint8_t axis, float value)
 void ArduFliteController::setManualCommand(AxisCommand command)
 {
     std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-    if (!static_cast<bool>(lock))
-    {
-        LOG_WARN("setManualCommand: controller busy - manual command dropped");
-        return;
-    }
+    if (!static_cast<bool>(lock)) { warnDropped("manual command"); return; }
     pilotManualCommand = command;
+}
+
+void ArduFliteController::setPilotSetpoints(const std::optional<AttitudeDeg>& attitude,
+                                            const std::optional<AngularRateDps>& rate,
+                                            AxisCommand manual)
+{
+    {
+        std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
+        if (!static_cast<bool>(lock)) { warnDropped("stick update"); return; }
+        if (attitude) { pilotAttitudeSetpoint = *attitude; }
+        if (rate)     { pilotRateSetpoint     = *rate; }
+        pilotManualCommand = manual;
+    }
+
+    // Outside ctrlMutex, as in setAttitudeSetpoint(): the attitude controller
+    // takes its own lock.
+    if (attitude) { attitudeCtrl->setAttitudeControlSetpoint(*attitude); }
 }
 
 void ArduFliteController::setRateSetpoint(AngularRateDps rateSetpoint)
 {
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
+        if (!static_cast<bool>(lock)) { warnDropped("rate setpoint"); return; }
         pilotRateSetpoint  = rateSetpoint;
     }
 }
@@ -243,7 +283,7 @@ void ArduFliteController::setRateSetpoint_roll(float rollRateSetpoint)
 {
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
+        if (!static_cast<bool>(lock)) { warnDropped("rate setpoint"); return; }
         pilotRateSetpoint.roll  = rollRateSetpoint;
     }
 }
@@ -259,7 +299,7 @@ void ArduFliteController::setRateSetpoint_pitch(float pitchRateSetpoint)
 {
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
+        if (!static_cast<bool>(lock)) { warnDropped("rate setpoint"); return; }
         pilotRateSetpoint.pitch  = pitchRateSetpoint;
     }
 }
@@ -275,7 +315,7 @@ void ArduFliteController::setRateSetpoint_yaw(float yawRateSetpoint)
 {
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
+        if (!static_cast<bool>(lock)) { warnDropped("rate setpoint"); return; }
         pilotRateSetpoint.yaw  = yawRateSetpoint;
     }
 }
@@ -289,7 +329,7 @@ void ArduFliteController::setThrottleSetpoint(float throttleSetpoint)
 {
     {
         std::unique_lock lock(*plat.ctrlMutex, kLockTimeout);
-        if (!static_cast<bool>(lock)) return;
+        if (!static_cast<bool>(lock)) { warnDropped("throttle setpoint"); return; }
         pilotThrottleSetpoint  = throttleSetpoint;
     }
 }

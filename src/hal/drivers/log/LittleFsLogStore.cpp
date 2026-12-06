@@ -26,11 +26,12 @@ Status LittleFsLogStore::begin()
     {
         // A failed mount on first boot is normal — the partition is unformatted.
         // Formatting is therefore the recovery, not an error, but it destroys
-        // any logs that were there, so it is loud.
+        // any logs that were there, so formattedOnMount() lets the caller say so.
         if (!LittleFS.format() || !LittleFS.begin())
         {
             return Status::IoError;
         }
+        _formattedOnMount = true;
     }
 
     _mounted = true;

@@ -70,10 +70,19 @@ public:
     /// Reload config values from ConfigRegistry (called by observer)
     static void reloadConfig();
 
-    /// Called on each channel update. Queues the raw sticks; it does not mix.
-    /// @note Single-producer only: must be called from one task (the CRSF receiver
-    ///       task). s_raw is updated lock-free under that assumption.
+    /// Called on each channel update. Records the raw stick; endFrame() queues it.
+    /// @note Single-producer only: handleChannelInput(), endFrame() and
+    ///       resendSticks() must all run on one task (the RC link task). s_raw
+    ///       is updated lock-free under that assumption.
     static void handleChannelInput(uint8_t ch, float v);
+
+    /// Called once per RC frame, after its channels: queues ONE stick update if
+    /// any stick moved, rather than one per channel.
+    static void endFrame();
+
+    /// Queue the sticks as they are now, moved or not. For when the setpoints
+    /// were overwritten by something other than the pilot (a failsafe).
+    static void resendSticks();
 
     /**
      * @brief Mix raw sticks into EVERY mode's setpoint and hand them to the
@@ -102,6 +111,7 @@ public:
 
 private:
     static AxisCommand            s_raw;    ///< latest raw sticks, -1..+1
+    static bool                   s_sticksMoved; ///< s_raw changed since the last endFrame()
     static ArduFliteController*   s_ctrl;   ///< your controller pointer
     static MixerConfig            s_config; ///< cached config values (protected by s_configMutex)
     /// Protects s_config. Injected by init(), not created here — see the

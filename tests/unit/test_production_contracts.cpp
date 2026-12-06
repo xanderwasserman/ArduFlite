@@ -64,27 +64,35 @@ TEST(ProductionContracts, WebMutationsRequireSessionTokenAndGroundLocks)
     expectContains(web, "_server->collectHeaders(WEB_HEADER_KEYS, WEB_HEADER_KEY_COUNT)");
     expectContains(web, "_server->header(\"X-ArduFlite-Token\")");
 
+    // Every lock below goes through one helper, which applies the shared rule:
+    // armed OR in flight, exactly as the CLI and MAVLink do.
+    const std::string groundLock = sliceBetween(
+        web,
+        "bool ArduFliteWebServer::rejectUnsafeGroundCommand(",
+        "\n}\n");
+    expectContains(groundLock, "groundCommandBlock(armed, getFlightState())");
+    expectContains(groundLock, "sendError(423");
+
     const std::string configSet = sliceBetween(
         web,
         "void ArduFliteWebServer::handleConfigSet()",
         "void ArduFliteWebServer::handleConfigReset()");
     expectContains(configSet, "if (!isMutationAuthorized()) return;");
-    expectContains(configSet, "_controller->isArmed()");
-    expectContains(configSet, "sendError(423");
+    expectContains(configSet, "rejectUnsafeGroundCommand(");
 
     const std::string configReset = sliceBetween(
         web,
         "void ArduFliteWebServer::handleConfigReset()",
         "void ArduFliteWebServer::handleConfigExport()");
     expectContains(configReset, "if (!isMutationAuthorized()) return;");
-    expectContains(configReset, "_controller->isArmed()");
+    expectContains(configReset, "rejectUnsafeGroundCommand(");
 
     const std::string configImport = sliceBetween(
         web,
         "void ArduFliteWebServer::handleConfigImport()",
         "void ArduFliteWebServer::handleConfigReboot()");
     expectContains(configImport, "if (!isMutationAuthorized()) return;");
-    expectContains(configImport, "_controller->isArmed()");
+    expectContains(configImport, "rejectUnsafeGroundCommand(");
     expectContains(configImport, "json.length() > 16384");
 
     const std::string reboot = sliceBetween(
@@ -92,21 +100,21 @@ TEST(ProductionContracts, WebMutationsRequireSessionTokenAndGroundLocks)
         "void ArduFliteWebServer::handleConfigReboot()",
         "void ArduFliteWebServer::handleSystemStatus()");
     expectContains(reboot, "if (!isMutationAuthorized()) return;");
-    expectContains(reboot, "_controller->isArmed()");
+    expectContains(reboot, "rejectUnsafeGroundCommand(");
 
     const std::string calibrate = sliceBetween(
         web,
         "void ArduFliteWebServer::handleCalibrate()",
         "void ArduFliteWebServer::handleFlashList()");
     expectContains(calibrate, "if (!isMutationAuthorized()) return;");
-    expectContains(calibrate, "_controller->isArmed()");
+    expectContains(calibrate, "rejectUnsafeGroundCommand(");
 
     const std::string flashDelete = sliceBetween(
         web,
         "void ArduFliteWebServer::handleFlashDelete()",
         "void ArduFliteWebServer::handleNotFound()");
     expectContains(flashDelete, "if (!isMutationAuthorized()) return;");
-    expectContains(flashDelete, "_controller->isArmed()");
+    expectContains(flashDelete, "rejectUnsafeGroundCommand(");
     expectContains(flashDelete, "_flashTelemetry->isLogging()");
     expectContains(flashDelete, "!isLogFilename(name)");
 }
@@ -127,7 +135,7 @@ TEST(ProductionContracts, WebSecretsFlashAndCaptiveDnsStayProtected)
         web,
         "void ArduFliteWebServer::handleFlashList()",
         "void ArduFliteWebServer::handleFlashGet()");
-    expectContains(flashList, "_controller->isArmed()");
+    expectContains(flashList, "rejectUnsafeGroundCommand(");
     expectContains(flashList, "_flashTelemetry->isLogging()");
     // Filtering lives INSIDE the store: listSessions() returns only indices it
     // parsed from `log_%03u.csv` with a range check, and the name shown to the
@@ -141,7 +149,7 @@ TEST(ProductionContracts, WebSecretsFlashAndCaptiveDnsStayProtected)
         web,
         "void ArduFliteWebServer::handleFlashGet()",
         "void ArduFliteWebServer::handleFlashDelete()");
-    expectContains(flashGet, "_controller->isArmed()");
+    expectContains(flashGet, "rejectUnsafeGroundCommand(");
     expectContains(flashGet, "_flashTelemetry->isLogging()");
     expectContains(flashGet, "!isLogFilename(name)");
     expectContains(flashGet, "_server->client().connected()");

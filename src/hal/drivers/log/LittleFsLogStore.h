@@ -28,6 +28,7 @@ public:
     static constexpr std::size_t kMaxPath = 32;
 
     Status begin() override;
+    [[nodiscard]] bool formattedOnMount() const override { return _formattedOnMount; }
     std::size_t listSessions(std::uint16_t* out, std::size_t maxEntries) override;
     Status openSession(std::uint16_t index) override;
     Status append(const char* data, std::size_t len) override;
@@ -47,6 +48,7 @@ public:
 private:
     File _file;
     bool _mounted = false;
+    bool _formattedOnMount = false;
 };
 
 } // namespace arduflite::drivers

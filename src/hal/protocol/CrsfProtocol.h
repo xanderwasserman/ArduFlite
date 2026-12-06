@@ -40,20 +40,34 @@ inline constexpr std::uint8_t kCrsfFrameLinkStatistics   = 0x14;
 ///       these are serialised byte by byte, never memcpy'd as a struct.
 struct CrsfLinkStatistics
 {
-    std::uint8_t uplinkRssi1        = 0;   ///< dBm + 64
-    std::uint8_t uplinkRssi2        = 0;
+    std::uint8_t uplinkRssi1        = 0;   ///< -dBm: 70 is -70 dBm (crsfRssiToDbm)
+    std::uint8_t uplinkRssi2        = 0;   ///< -dBm
     std::uint8_t uplinkLinkQuality  = 0;   ///< 0-255 %
     std::int8_t  uplinkSnr          = 0;
     std::uint8_t activeAntenna      = 0;
     std::uint8_t rfMode             = 0;
     std::uint8_t uplinkTxPower      = 0;
-    std::uint8_t downlinkRssi       = 0;
+    std::uint8_t downlinkRssi       = 0;   ///< -dBm
     std::uint8_t downlinkLinkQuality = 0;
     std::int8_t  downlinkSnr        = 0;
 };
 
 static_assert(sizeof(CrsfLinkStatistics) == 10,
               "CRSF link-statistics frame is 10 bytes on the wire");
+
+/// CRSF carries RSSI as the magnitude of a negative dBm value. Values past
+/// int8's range saturate at -128 dBm, below any usable signal.
+[[nodiscard]] constexpr std::int8_t crsfRssiToDbm(std::uint8_t wire) noexcept
+{
+    return static_cast<std::int8_t>(wire > 128 ? -128 : -static_cast<int>(wire));
+}
+
+/// Inverse of crsfRssiToDbm(). A non-negative dBm is not a received signal
+/// level, and encodes as 0.
+[[nodiscard]] constexpr std::uint8_t dbmToCrsfRssi(std::int8_t dbm) noexcept
+{
+    return static_cast<std::uint8_t>(dbm >= 0 ? 0 : -static_cast<int>(dbm));
+}
 
 } // namespace arduflite::drivers
 

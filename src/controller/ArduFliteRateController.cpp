@@ -14,6 +14,13 @@
 #include "src/utils/Logging.h"
 #include "src/utils/ConfigHelpers.h"
 #include "include/ConfigKeys.h"
+#include "src/controller/ControllerLock.h"
+
+using arduflite::controller::kWriterLockTimeout;
+
+namespace {
+void warnBusy(const char* what) { arduflite::controller::warnWriterLockMissed("RateController", what); }
+}
 
 // Does NOT initialise the PIDs; call initFromConfig() once ConfigRegistry is
 // ready. Declaration order is mirrored below, since members initialise in that
@@ -119,8 +126,8 @@ void ArduFliteRateController::update(const AngularRateDps& measuredRate, float d
 // Reset all PID controllers.
 void ArduFliteRateController::reset()
 {
-    std::unique_lock lock(*rateMutex);
-    if (!lock.owns_lock()) return;
+    std::unique_lock lock(*rateMutex, kWriterLockTimeout);
+    if (!lock.owns_lock()) { warnBusy("reset"); return; }
     pidRoll.reset();
     pidPitch.reset();
     pidYaw.reset();
@@ -144,8 +151,8 @@ void ArduFliteRateController::resetIntegrals()
 
 void ArduFliteRateController::setPIDConfig(ControlLoopType loop, const PIDConfig& config)
 {
-    std::unique_lock lock(*rateMutex);
-    if (!lock.owns_lock()) return;
+    std::unique_lock lock(*rateMutex, kWriterLockTimeout);
+    if (!lock.owns_lock()) { warnBusy("setPIDConfig"); return; }
 
     switch (loop) {
         case RATE_ROLL_LOOP:
@@ -165,8 +172,8 @@ void ArduFliteRateController::setPIDConfig(ControlLoopType loop, const PIDConfig
 
 void ArduFliteRateController::setOutputAlpha(float alpha)
 {
-    std::unique_lock lock(*rateMutex);
-    if (!lock.owns_lock()) return;
+    std::unique_lock lock(*rateMutex, kWriterLockTimeout);
+    if (!lock.owns_lock()) { warnBusy("setOutputAlpha"); return; }
     // Caller is responsible for range — the only caller sources this from the
     // ConfigRegistry, whose schema already validates it to [0.001, 1.0].
     outputAlpha = alpha;

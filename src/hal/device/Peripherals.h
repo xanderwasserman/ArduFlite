@@ -130,6 +130,10 @@ public:
     /// Mount, formatting if the mount fails. Safe to call twice.
     virtual Status begin() = 0;
 
+    /// True if begin() had to format to mount: any logs that were there are
+    /// gone. Normal on a first boot; the caller reports it, a driver does not.
+    [[nodiscard]] virtual bool formattedOnMount() const { return false; }
+
     /// @param out receives the indices in use, unordered.
     /// @return how many were written, capped at maxEntries.
     virtual std::size_t listSessions(std::uint16_t* out, std::size_t maxEntries) = 0;

@@ -54,17 +54,12 @@ void CrsfLink::poll()
                 case CrsfParser::Event::LinkStatistics:
                 {
                     const auto& s = _parser.linkStats();
-                    // CRSF sends RSSI as (dBm + 64); recover the signed dBm.
-                    const auto toDbm = [](std::uint8_t v) {
-                        return static_cast<std::int8_t>(static_cast<int>(v) - 64);
-                    };
-
                     _stats.uplinkQuality_pct   = s.uplinkLinkQuality;
-                    _stats.uplinkRssi1_dbm     = toDbm(s.uplinkRssi1);
-                    _stats.uplinkRssi2_dbm     = toDbm(s.uplinkRssi2);
+                    _stats.uplinkRssi1_dbm     = crsfRssiToDbm(s.uplinkRssi1);
+                    _stats.uplinkRssi2_dbm     = crsfRssiToDbm(s.uplinkRssi2);
                     _stats.uplinkSnr_db        = s.uplinkSnr;
                     _stats.downlinkQuality_pct = s.downlinkLinkQuality;
-                    _stats.downlinkRssi_dbm    = toDbm(s.downlinkRssi);
+                    _stats.downlinkRssi_dbm    = crsfRssiToDbm(s.downlinkRssi);
                     _stats.downlinkSnr_db      = s.downlinkSnr;
                     _stats.activeAntenna       = s.activeAntenna;
                     _stats.rfMode              = s.rfMode;

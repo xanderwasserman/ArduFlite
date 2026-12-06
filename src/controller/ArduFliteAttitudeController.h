@@ -78,6 +78,9 @@ public:
      * quaternions. The remaining roll and pitch errors are converted to a rotation vector using
      * a logarithmic map. These errors are then fed into PID controllers to compute control outputs.
      *
+     * Never waits for its lock: if a writer holds it, this returns WITHOUT
+     * modifying rateOut, so the caller's previous rate setpoint is held.
+     *
      * @param measuredQ the measured orientation, as a quaternion.
      * @param dt         the time step, in seconds.
      * @param rateOut    the rate setpoint for the inner loop, in deg/s.

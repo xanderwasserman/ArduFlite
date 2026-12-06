@@ -1596,6 +1596,10 @@ setpoint changed underneath it.
 sticks whatever the mode (below). A demotion or a restoration lands on a slot
 that already holds the pilot's sticks as they are now.
 
+The demotion also holds. While the IMU is failed, `ArduFliteController::setMode()`
+does not leave `MANUAL_MODE`: a mode switch or a failsafe's forced
+`ATTITUDE_MODE` is recorded as the mode to restore, and applied on recovery.
+
 ### Why the type would have prevented it
 
 `actuatorCmd = localRateSetpoint` is the whole bug, and with distinct types it
@@ -1761,9 +1765,15 @@ command.
 Separate slots can go stale: a slot written only while its mode is flown still
 holds the sticks from the last time it was. So every stick update carries the raw
 sticks (`SetpointKind::Sticks`), and `ControlMixer::applySticks()` mixes them
-into **all three** slots on the main loop. The controller can change mode without
-the mixer hearing of it — an IMU failure demotes from the inner loop — and the
-slot it lands on is current.
+into **all three** slots on the main loop, under one lock
+(`ArduFliteController::setPilotSetpoints()`). The controller can change mode
+without the mixer hearing of it — an IMU failure demotes from the inner loop —
+and the slot it lands on is current.
+
+There is one stick update per RC frame, not one per channel: the RC link task
+calls `ControlMixer::endFrame()` after the frame's callbacks. Failsafe exit calls
+`ControlMixer::resendSticks()`, which replaces the failsafe bank in every slot
+with the sticks as they are, whether or not they have moved.
 
 ### One deliberate behaviour change
 

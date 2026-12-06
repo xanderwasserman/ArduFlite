@@ -591,8 +591,24 @@ void ConfigRegistry::resetAll() {
     }
 
     // Notify observers for all changes
+    BulkWrite bulk;
     for (const auto& change : changes) {
         notifyObservers(change);
+    }
+}
+
+ConfigRegistry::BulkWrite::BulkWrite() noexcept {
+    ConfigRegistry::instance()._bulkDepth.fetch_add(1, std::memory_order_acq_rel);
+}
+
+ConfigRegistry::BulkWrite::~BulkWrite() {
+    auto& registry = ConfigRegistry::instance();
+    if (registry._bulkDepth.fetch_sub(1, std::memory_order_acq_rel) != 1) { return; }
+
+    const std::uint32_t pending = registry._bulkRebootKeys.exchange(0, std::memory_order_relaxed);
+    if (pending > 0) {
+        LOG_WARN("Config: %lu saved values apply after a reboot.",
+                 static_cast<unsigned long>(pending));
     }
 }
 
@@ -657,7 +673,11 @@ void ConfigRegistry::notifyObservers(const ConfigChange& change) {
     // place a value read only at boot can say that the change is not live yet.
     // Logged at WARN, so it also reaches a ground station as STATUSTEXT.
     if (rebootToApply) {
-        LOG_WARN("Config: %s saved - reboot to apply.", change.key.c_str());
+        if (_bulkDepth.load(std::memory_order_acquire) > 0) {
+            _bulkRebootKeys.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            LOG_WARN("Config: %s saved - reboot to apply.", change.key.c_str());
+        }
     }
 
     // Notify outside lock to prevent deadlocks

@@ -59,6 +59,11 @@ bool ArduFliteFlashTelemetry::onBegin()
         _store = nullptr;
         return false;
     }
+    if (_store->formattedOnMount())
+    {
+        LOG_WARN("Log store would not mount and was formatted: any earlier flight logs "
+                 "are gone (expected on a first boot).");
+    }
 
     auto fileMutex = arduflite::board::Board::instance().allocMutex();
     if (!fileMutex)

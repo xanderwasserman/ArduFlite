@@ -15,7 +15,8 @@ config defaults          # Restore schema defaults
 
 Everything under `servo.`, `imu.`, `crsf.`, `web.` and `mav.` is read once at boot.
 Changing one of those, from the CLI, the web UI or MAVLink, logs
-`<key> saved - reboot to apply.`; the rest take effect at once.
+`<key> saved - reboot to apply.`; the rest take effect at once. A JSON import or
+a reset of every key logs one line instead, `<n> saved values apply after a reboot.`
 JSON export and import are available over the web API (`/api/config/export`,
 `/api/config/import`), not from the CLI.
 

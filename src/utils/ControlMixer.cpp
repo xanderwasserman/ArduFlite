@@ -9,6 +9,7 @@
 #include "src/utils/ControlMixer.h"
 
 #include <chrono>
+#include <optional>
 
 #include "src/utils/Logging.h"
 #include "src/controller/ArduFliteController.h"
@@ -17,6 +18,7 @@
 #include "include/ConfigKeys.h"
 
 AxisCommand          ControlMixer::s_raw{};
+bool                 ControlMixer::s_sticksMoved = false;
 ArduFliteController* ControlMixer::s_ctrl = nullptr;
 MixerConfig          ControlMixer::s_config{};
 arduflite::hal::Mutex* ControlMixer::s_configMutex = nullptr;
@@ -99,6 +101,19 @@ void ControlMixer::handleChannelInput(uint8_t ch, float v)
       case CH_YAW:   s_raw.yaw   = v;  break;
       default: return;
     }
+    s_sticksMoved = true;
+}
+
+void ControlMixer::endFrame()
+{
+    if (!s_sticksMoved) { return; }
+    s_sticksMoved = false;
+    sendSetpoint(SystemCommand::SetpointKind::Sticks, s_raw.roll, s_raw.pitch, s_raw.yaw);
+}
+
+void ControlMixer::resendSticks()
+{
+    s_sticksMoved = false;
     sendSetpoint(SystemCommand::SetpointKind::Sticks, s_raw.roll, s_raw.pitch, s_raw.yaw);
 }
 
@@ -109,18 +124,18 @@ void ControlMixer::applySticks(ArduFliteController& ctrl, const AxisCommand& raw
     // centre, and the manual slot, which needs no config, is still written.
     bool attitudeOk = true;
     const AttitudeDeg attitude = mixAttitude(raw, &attitudeOk);
-    if (attitudeOk) { ctrl.setAttitudeSetpoint(attitude); }
 
     bool rateOk = true;
     const AngularRateDps rate = mixRate(raw, &rateOk);
-    if (rateOk) { ctrl.setRateSetpoint(rate); }
 
     if (!attitudeOk || !rateOk)
     {
         LOG_WARN("ControlMixer: mixer config busy - attitude/rate setpoints not updated");
     }
 
-    ctrl.setManualCommand(mixManual(raw));
+    ctrl.setPilotSetpoints(attitudeOk ? std::optional<AttitudeDeg>(attitude) : std::nullopt,
+                           rateOk     ? std::optional<AngularRateDps>(rate)  : std::nullopt,
+                           mixManual(raw));
 }
 
 AttitudeDeg ControlMixer::mixAttitude(const AxisCommand &raw, bool* ok)

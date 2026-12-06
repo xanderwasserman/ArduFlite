@@ -171,6 +171,7 @@ ArduFlite/
 │   │   ├── ArduFliteController.*     # Top-level orchestrator (Outer+Inner loops)
 │   │   ├── ArduFliteAttitudeController.*  # Attitude → Rate (outer loop)
 │   │   ├── ArduFliteRateController.*      # Rate → Servo (inner loop)
+│   │   ├── ControllerLock.h          # Writer lock timeout; the loops only try-lock
 │   │   └── pid.*                     # Generic PID with anti-windup
 │   │
 │   ├── hal/                          # Hardware abstraction — see specs/hal/

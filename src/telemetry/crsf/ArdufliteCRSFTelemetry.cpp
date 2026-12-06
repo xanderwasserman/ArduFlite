@@ -380,14 +380,14 @@ void ArdufliteCRSFTelemetry::sendBaroAlt(const TelemetryData& t)
 void ArdufliteCRSFTelemetry::sendLinkStats(const TelemetryData& t)
 {
     arduflite::drivers::CrsfLinkStatistics s = {
-        .uplinkRssi1         = uint8_t(t.link_rssi1),
-        .uplinkRssi2         = uint8_t(t.link_rssi2),
+        .uplinkRssi1         = arduflite::drivers::dbmToCrsfRssi(t.link_rssi1),
+        .uplinkRssi2         = arduflite::drivers::dbmToCrsfRssi(t.link_rssi2),
         .uplinkLinkQuality   = t.link_quality,
         .uplinkSnr           = t.link_snr,
         .activeAntenna       = t.link_antenna,
         .rfMode              = t.link_rf_mode,
         .uplinkTxPower       = t.link_tx_power,
-        .downlinkRssi        = uint8_t(t.dl_rssi),
+        .downlinkRssi        = arduflite::drivers::dbmToCrsfRssi(t.dl_rssi),
         .downlinkLinkQuality = t.dl_quality,
         .downlinkSnr         = t.dl_snr
     };

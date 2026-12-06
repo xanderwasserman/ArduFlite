@@ -324,6 +324,7 @@ static void rcLinkTask(void* arg)
         if (g_rcLink->readFrame(frame))
         {
             g_rcMapper.apply(frame);
+            CRSFCallbacks::onFrameEnd();   // one stick update per frame
         }
 
         // Failsafe edges. The link decides IF, the app decides WHAT: the

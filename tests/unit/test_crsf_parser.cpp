@@ -17,6 +17,8 @@
 #include "src/hal/drivers/rc/CrsfParser.h"
 
 using arduflite::drivers::CrsfParser;
+using arduflite::drivers::crsfRssiToDbm;
+using arduflite::drivers::dbmToCrsfRssi;
 using Event = CrsfParser::Event;
 
 namespace {
@@ -229,6 +231,15 @@ TEST(CrsfParser, DecodesLinkStatistics)
     EXPECT_EQ(s.downlinkLinkQuality, 95);
     EXPECT_EQ(s.downlinkSnr,         -12);
     EXPECT_EQ(s.rfMode,              4);
+}
+
+TEST(CrsfProtocol, RssiIsTheMagnitudeOfANegativeDbm)
+{
+    EXPECT_EQ(crsfRssiToDbm(70), -70);
+    EXPECT_EQ(crsfRssiToDbm(0), 0);
+    EXPECT_EQ(crsfRssiToDbm(200), -128);   // saturates
+    EXPECT_EQ(dbmToCrsfRssi(-70), 70);
+    EXPECT_EQ(dbmToCrsfRssi(-128), 128);
 }
 
 TEST(CrsfParser, ShortLinkStatisticsFrameIsRejectedNotRead)

@@ -580,6 +580,7 @@ size_t ConfigPersistence::importJson(const String& json) {
     size_t imported = 0;
     size_t errors = 0;
 
+    ConfigRegistry::BulkWrite bulk;   // one "reboot to apply" line for the import
     for (JsonPair kv : params) {
         const char* key = kv.key().c_str();
         JsonVariant value = kv.value();

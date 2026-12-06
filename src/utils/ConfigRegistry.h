@@ -202,6 +202,21 @@ public:
     void resetAll();
 
     /**
+     * @brief Groups a run of writes (an import, a reset of everything) so the
+     *        "reboot to apply" notice comes once, as a count, not once per key.
+     *
+     * Held on the stack around the writes. A write from another task while one
+     * is held is counted in the summary rather than named.
+     */
+    class BulkWrite {
+    public:
+        BulkWrite() noexcept;
+        ~BulkWrite();
+        BulkWrite(const BulkWrite&) = delete;
+        BulkWrite& operator=(const BulkWrite&) = delete;
+    };
+
+    /**
      * @brief Subscribe to configuration changes.
      * @param pattern Key pattern (exact key or wildcard like "rate.roll.*")
      * @param callback Function to call on matching changes
@@ -293,6 +308,9 @@ private:
     /// pool exists — NOT created here. Null before that, which is safe: the
     /// only code running that early is static-init registration, on one thread.
     mutable std::atomic<arduflite::hal::Mutex*> _mutex{nullptr};
+
+    std::atomic<std::uint32_t> _bulkDepth{0};       ///< BulkWrite scopes open
+    std::atomic<std::uint32_t> _bulkRebootKeys{0};  ///< reboot-only keys written in them
     
     // Pending registration queue for params registered before FreeRTOS
     struct PendingRegistration {

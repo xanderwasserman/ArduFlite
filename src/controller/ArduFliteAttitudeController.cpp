@@ -18,9 +18,16 @@
 #include "src/utils/Logging.h"
 #include "src/utils/ConfigHelpers.h"
 #include "include/ConfigKeys.h"
+#include "src/controller/ControllerLock.h"
 
  #include <math.h>
  #include <cmath>
+
+using arduflite::controller::kWriterLockTimeout;
+
+namespace {
+void warnBusy(const char* what) { arduflite::controller::warnWriterLockMissed("AttitudeController", what); }
+}
 
 // Forward declarations for static helper functions defined later in this file.
 static float extractYaw(const FliteQuaternion &q);
@@ -90,8 +97,8 @@ void ArduFliteAttitudeController::initFromConfig()
     const AttitudeDeg setpointDegs = quaternionToAttitudeDeg(q);
 
     {
-        std::unique_lock lock(*attitudeMutex);
-        if (!lock.owns_lock()) return;
+        std::unique_lock lock(*attitudeMutex, kWriterLockTimeout);
+        if (!lock.owns_lock()) { warnBusy("setAttitudeControlSetpointQuaternion"); return; }
         attitudeSetpointDegs = setpointDegs;
         desiredQ             = q;
     }
@@ -128,8 +135,8 @@ void ArduFliteAttitudeController::initFromConfig()
     q.z = cr * cp * sy - sr * sp * cy;
 
     {
-        std::unique_lock lock(*attitudeMutex);
-        if (!lock.owns_lock()) return;
+        std::unique_lock lock(*attitudeMutex, kWriterLockTimeout);
+        if (!lock.owns_lock()) { warnBusy("setAttitudeControlSetpoint"); return; }
         attitudeSetpointDegs = setpointDegs;
         desiredQ             = q;
     }
@@ -159,7 +166,7 @@ void ArduFliteAttitudeController::initFromConfig()
     float           deadband;
 
     {
-        std::unique_lock lock(*attitudeMutex);
+        std::unique_lock lock(*attitudeMutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
         localDesiredQ = desiredQ;
         localAttitudeSetpointDegs = attitudeSetpointDegs;
@@ -213,7 +220,7 @@ void ArduFliteAttitudeController::initFromConfig()
 
     // --- Feed Errors to PID Controllers ---
     {
-        std::unique_lock lock(*attitudeMutex);
+        std::unique_lock lock(*attitudeMutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
         rateOut.roll  = pidRoll.update(rollErr, dt);
         rateOut.pitch = pidPitch.update(pitchErr, dt);
@@ -231,8 +238,8 @@ void ArduFliteAttitudeController::initFromConfig()
   */
  void ArduFliteAttitudeController::reset()
  {
-     std::unique_lock lock(*attitudeMutex);
-     if (!lock.owns_lock()) return;
+     std::unique_lock lock(*attitudeMutex, kWriterLockTimeout);
+     if (!lock.owns_lock()) { warnBusy("reset"); return; }
      pidRoll.reset();
      pidPitch.reset();
      pidYaw.reset();
@@ -240,7 +247,7 @@ void ArduFliteAttitudeController::initFromConfig()
 
  void ArduFliteAttitudeController::resetIntegrals()
  {
-     std::unique_lock lock(*attitudeMutex);
+     std::unique_lock lock(*attitudeMutex, std::try_to_lock);
      if (!lock.owns_lock()) return;
      pidRoll.resetIntegral();
      pidPitch.resetIntegral();
@@ -253,8 +260,8 @@ void ArduFliteAttitudeController::initFromConfig()
 
 void ArduFliteAttitudeController::setPIDConfig(ControlLoopType loop, const PIDConfig& config)
 {
-    std::unique_lock lock(*attitudeMutex);
-    if (!lock.owns_lock()) return;
+    std::unique_lock lock(*attitudeMutex, kWriterLockTimeout);
+    if (!lock.owns_lock()) { warnBusy("setPIDConfig"); return; }
 
     switch (loop) {
         case ATTITUDE_ROLL_LOOP:
@@ -274,8 +281,8 @@ void ArduFliteAttitudeController::setPIDConfig(ControlLoopType loop, const PIDCo
 
 void ArduFliteAttitudeController::setDeadband(float deadband)
 {
-    std::unique_lock lock(*attitudeMutex);
-    if (!lock.owns_lock()) return;
+    std::unique_lock lock(*attitudeMutex, kWriterLockTimeout);
+    if (!lock.owns_lock()) { warnBusy("setDeadband"); return; }
     deadbandRads = deadband;
 }
 

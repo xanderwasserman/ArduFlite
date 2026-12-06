@@ -111,6 +111,8 @@ private:
     void sendJson(int code, const String& json);
     void sendError(int code, const char* message);
     bool isMutationAuthorized();
+    /// Sends 423 and returns true when the shared ground rule refuses @p action.
+    bool rejectUnsafeGroundCommand(const char* action);
     String getContentType(const String& filename);
 
     // State

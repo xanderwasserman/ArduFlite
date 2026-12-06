@@ -70,6 +70,15 @@ namespace CRSFCallbacks
         attCmd.setpointYaw   = 0.0f;         // hold heading (the spiral is intentional)
         allQueued = CommandSystem::instance().pushCommand(attCmd) && allQueued;
 
+        // 4) Centre the manual surfaces. Unused while the IMU is healthy, but
+        // with a failed IMU the aircraft stays in MANUAL_MODE through the
+        // failsafe, and without this it would hold the last stick positions
+        // the link delivered for as long as the link is gone.
+        SystemCommand manualCmd{};
+        manualCmd.type         = CMD_SET_SETPOINT;
+        manualCmd.setpointKind = SystemCommand::SetpointKind::Manual;
+        allQueued = CommandSystem::instance().pushCommand(manualCmd) && allQueued;
+
         if (allQueued)
         {
             LOG_WARN("Failsafe: Bank=%.1f° Pitch=%.1f° Throttle=CUT",
@@ -77,10 +86,18 @@ namespace CRSFCallbacks
         }
         else
         {
-            // The three commands are one action. Report a partial one as a
+            // The commands are one action. Report a partial one as a
             // failure rather than logging the failsafe as complete.
             LOG_ERR("Failsafe INCOMPLETE - command queue rejected part of it");
         }
+    }
+
+    /**
+     * @brief Called by the RC link task after each frame's channel callbacks.
+     */
+    void onFrameEnd()
+    {
+        ControlMixer::endFrame();
     }
 
     /**
@@ -101,13 +118,11 @@ namespace CRSFCallbacks
         modeCmd.mode = savedModeBeforeFailsafe;
         CommandSystem::instance().pushCommand(modeCmd);
 
-        // Clear the failsafe ATTITUDE setpoint, so ATTITUDE_MODE does not keep
-        // flying the failsafe bank. The next stick update refreshes every
-        // mode's setpoint.
-        SystemCommand attCmd{};
-        attCmd.type         = CMD_SET_SETPOINT;
-        attCmd.setpointKind = SystemCommand::SetpointKind::Attitude;
-        CommandSystem::instance().pushCommand(attCmd);
+        // Replace the failsafe bank with the sticks as they are now, in every
+        // mode's slot. Waiting for the next stick update is not enough: a
+        // stick held still sends none, and this frame's update was queued
+        // before this command.
+        ControlMixer::resendSticks();
 
         LOG_INF("Mode restored to %d. Pilot must disengage throttle cut to resume.",
                 savedModeBeforeFailsafe);

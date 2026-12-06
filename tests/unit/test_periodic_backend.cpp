@@ -114,9 +114,11 @@ private:
 
 TEST(PeriodicBackend, BeginAllocatesAndSpawnsOnce)
 {
-    FakeBackend backend;
+    // The platform first: the backend is destroyed before the task it may ask to
+    // stop, as in the firmware, where the scheduler outlives every backend.
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
 
     EXPECT_TRUE(backend.beginWith(&mutex, scheduler));
     EXPECT_EQ(backend.onBeginCalls, 1);
@@ -128,9 +130,9 @@ TEST(PeriodicBackend, BeginAllocatesAndSpawnsOnce)
 /// pending sample.
 TEST(PeriodicBackend, BeginIsIdempotent)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
 
     ASSERT_TRUE(backend.beginWith(&mutex, scheduler));
     EXPECT_FALSE(backend.beginWith(&mutex, scheduler));
@@ -142,10 +144,10 @@ TEST(PeriodicBackend, BeginIsIdempotent)
 /// onBegin() is the backend's own setup — if it fails there is nothing to run.
 TEST(PeriodicBackend, AFailedOnBeginAbortsBeforeSpawning)
 {
-    FakeBackend backend;
-    backend.onBeginResult = false;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
+    backend.onBeginResult = false;
 
     EXPECT_FALSE(backend.beginWith(&mutex, scheduler));
     EXPECT_TRUE(scheduler.spawned.empty());
@@ -155,10 +157,10 @@ TEST(PeriodicBackend, AFailedOnBeginAbortsBeforeSpawning)
 /// pointer, so a failure that left it set would accept samples nothing reads.
 TEST(PeriodicBackend, AFailedOnBeginLeavesPublishInert)
 {
-    FakeBackend backend;
-    backend.onBeginResult = false;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
+    backend.onBeginResult = false;
 
     ASSERT_FALSE(backend.beginWith(&mutex, scheduler));
 
@@ -169,9 +171,9 @@ TEST(PeriodicBackend, AFailedOnBeginLeavesPublishInert)
 
 TEST(PeriodicBackend, AFailedSpawnAlsoLeavesPublishInert)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
     scheduler.spawnFails = true;
 
     EXPECT_FALSE(backend.beginWith(&mutex, scheduler));
@@ -192,9 +194,9 @@ TEST(PeriodicBackend, AFailedSpawnAlsoLeavesPublishInert)
  */
 TEST(PeriodicBackend, BeginDoesNotRetryAfterAFailure)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
 
     scheduler.spawnFails = true;
     ASSERT_FALSE(backend.beginWith(&mutex, scheduler));
@@ -211,9 +213,9 @@ TEST(PeriodicBackend, BeginDoesNotRetryAfterAFailure)
 
 TEST(PeriodicBackend, PublishIsVisibleToSnapshot)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
     ASSERT_TRUE(backend.beginWith(&mutex, scheduler));
 
     backend.publish(sampleWithAltitude(123.5f));
@@ -239,9 +241,9 @@ TEST(PeriodicBackend, PublishBeforeBeginIsDroppedRatherThanCrashing)
  */
 TEST(PeriodicBackend, SnapshotLeavesTheDestinationUntouchedOnTimeout)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
     ASSERT_TRUE(backend.beginWith(&mutex, scheduler));
 
     backend.publish(sampleWithAltitude(500.0f));
@@ -259,9 +261,9 @@ TEST(PeriodicBackend, SnapshotLeavesTheDestinationUntouchedOnTimeout)
 /// rate, so brief overlap is routine and giving up instantly drops samples.
 TEST(PeriodicBackend, SnapshotWaitsRatherThanFailingImmediately)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
     ASSERT_TRUE(backend.beginWith(&mutex, scheduler));
     backend.publish(sampleWithAltitude(3.0f));
 
@@ -280,9 +282,9 @@ TEST(PeriodicBackend, SnapshotWaitsRatherThanFailingImmediately)
 
 TEST(PeriodicBackend, TheLoopRunsUntilAStopIsRequested)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
     ASSERT_TRUE(backend.beginWith(&mutex, scheduler));
 
     scheduler.lastTask.requestStop();
@@ -309,9 +311,9 @@ TEST(PeriodicBackend, TheLoopGuardToleratesAnUnassignedTaskHandle)
 
 TEST(PeriodicBackend, TheLoopRunsWhenNoStopWasRequested)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
     ASSERT_TRUE(backend.beginWith(&mutex, scheduler));
 
     scheduler.lastTask.runBody();
@@ -322,9 +324,9 @@ TEST(PeriodicBackend, TheLoopRunsWhenNoStopWasRequested)
 /// counts above.
 TEST(PeriodicBackend, TheLoopSeesPublishedData)
 {
-    FakeBackend backend;
     HostMutex mutex;
     RecordingScheduler scheduler;
+    FakeBackend backend;
     ASSERT_TRUE(backend.beginWith(&mutex, scheduler));
 
     backend.publish(sampleWithAltitude(77.0f));

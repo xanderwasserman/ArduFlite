@@ -131,8 +131,11 @@ protected:
 
     void paramSet(const char* id, float value)
     {
+        // The library copies the full 16-byte field, so the name goes in padded.
+        char paramId[MAVLINK_MSG_PARAM_SET_FIELD_PARAM_ID_LEN]{};
+        std::strncpy(paramId, id, sizeof(paramId));
         fromGroundStation([&](mavlink_status_t& s, mavlink_message_t& m) {
-            mavlink_msg_param_set_pack_status(kGcsSystem, kGcsComponent, &s, &m, 1, 1, id, value,
+            mavlink_msg_param_set_pack_status(kGcsSystem, kGcsComponent, &s, &m, 1, 1, paramId, value,
                                               MAV_PARAM_TYPE_REAL32);
         });
     }
@@ -255,7 +258,8 @@ TEST_F(MavlinkEndpointTest, RebootIsAcceptedOnlyOnTheGround)
 TEST_F(MavlinkEndpointTest, AcceptsMavlink1InboundAndAnswersInMavlink2)
 {
     fromGroundStation([](mavlink_status_t& s, mavlink_message_t& m) {
-        mavlink_msg_param_request_read_pack_status(kGcsSystem, kGcsComponent, &s, &m, 1, 1, "", 0);
+        const char byIndex[MAVLINK_MSG_PARAM_REQUEST_READ_FIELD_PARAM_ID_LEN]{};
+        mavlink_msg_param_request_read_pack_status(kGcsSystem, kGcsComponent, &s, &m, 1, 1, byIndex, 0);
     }, /*mavlink1=*/true);
     service();
 
@@ -302,7 +306,8 @@ TEST_F(MavlinkEndpointTest, LongLogLinesArriveAsChunksOfOneMessage)
         mavlink_statustext_t text;
         mavlink_msg_statustext_decode(&msg, &text);
         EXPECT_EQ(text.chunk_seq, expectedChunk++);
-        ids.insert(text.id);
+        const std::uint16_t id = text.id;   // packed struct: copy before binding a reference
+        ids.insert(id);
         received.append(text.text, strnlen(text.text, sizeof(text.text)));
     }
     EXPECT_EQ(expectedChunk, 3);

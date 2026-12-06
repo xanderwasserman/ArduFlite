@@ -128,7 +128,9 @@ void packScaledImu(const Origin& origin, const TelemetryData& t, std::uint32_t t
 void packValue(const Origin& origin, const TelemetryData& t, std::size_t index, std::uint32_t timeMs,
                mavlink_message_t& out)
 {
-    struct Named { const char* name; float value; };
+    // The library copies the full field width from the name, so each name is
+    // held zero-padded at exactly that width rather than as a shorter literal.
+    struct Named { char name[MAVLINK_MSG_NAMED_VALUE_FLOAT_FIELD_NAME_LEN]; float value; };
     const Named values[kNamedValueCount] = {
         { "ATT_SP_R",  t.attitudeSetpoint.roll  },
         { "ATT_SP_P",  t.attitudeSetpoint.pitch },

@@ -3925,3 +3925,74 @@ straight after starting `Wire`. It reaches the controller through
 ESP-IDF types stay in `Esp32I2cBus.cpp`. A failure is `Status::IoError`, which
 `Board::begin()` already treats as fatal for the bus.
 
+## ADR-071 — Runtime recovery of sensors, and when to fly on the IMU again
+
+**Status:** Accepted.
+
+ADR-070 releases the bus at boot. At runtime ESP-IDF already resets the I2C
+controller, bus-clear included, after any transfer that times out or errors, so
+a jammed bus recovers on its own. What nothing handled was the sensor itself.
+
+**What goes wrong.** A supply dip (a stalled servo pulling the 3.3 V rail down)
+or a static discharge can reset a sensor on its own. It comes back at power-on
+defaults: asleep, on different ranges. Its data registers still read without
+error, as zeros or frozen values, and those are finite and in range, so health
+stayed Ok and the estimator flew on them. Nothing ever reconfigured a part after
+boot, so it stayed that way until reboot. A part that dropped out for any other
+reason was likewise never retried.
+
+**Decision.**
+
+1. **Detection is the driver's job, through a portable contract.**
+   `device::Sensor::sample()` must report a part that has lost its configuration.
+   Drivers read one configuration register back every
+   `ConfigurationCheck::kInterval` (50) samples, in rotation, and latch the first
+   mismatch as `Status::Corrupt` and `SensorHealth::Failed` until reconfigured.
+   For the MPU-6500, sampled every tick at 500 Hz, that is one 1-byte read every 0.1 s.
+2. **Recovery is the driver's job too:** `device::Sensor::recover(now)`
+   identifies the part, then reconfigures it, one step per call, never blocking.
+   Each driver writes its power-up sequence once as `initStep(index, attempt)`;
+   `drivers::StagedInit` runs it straight through for `begin()` and stepwise for
+   `recover()`, so the two cannot drift. Step 0 is identification, so a part that
+   no longer answers as itself is never written to. The last step waits until
+   the part's output has settled (50 ms for the MPU-6500, through its 41 Hz
+   filters), so a part never reports healthy while its first readings are near
+   zero. The BMM350's factory trimming is read once at boot and not again.
+3. **A failed part's data is not used.** `read()` returns a driver's cached
+   values even when its last `sample()` failed, so `InertialSubsystem` treats a
+   reading as valid only if the selected part's `health()` is also Ok. Before
+   this, a part failing on the bus left the estimator flying on its last good
+   reading and the controller never left the stabilised modes. Launch and
+   stability detection skip such ticks too and restart their debounce windows:
+   a failed part's zeros read as a throw, which would mark an armed aircraft
+   on the ground as in flight.
+4. **`InertialSubsystem` decides when.** It is the bus's only owner, so recovery
+   runs in its tick: a part failing for `kRecoveryDelay` (100 ms) is recovered,
+   and is not sampled meanwhile; a failed attempt is retried after
+   `kRecoveryRetry` (1 s). Estimation still makes no RTOS calls.
+5. **The attitude is re-seeded when the readings return.** While they were bad
+   the estimator kept integrating stale rates. On the tick health returns, the
+   orientation is set from gravity (`attitudeFromGravity`, keeping yaw) and the
+   accelerometer and gyro filters restart, instead of converging over seconds
+   from wherever the estimate drifted.
+6. **The controller waits before flying on it.** The inner loop still drops to
+   MANUAL_MODE on the first unhealthy reading. It restores the previous mode only
+   after the IMU has been healthy for 1 s without a break (`ImuFailover`), time
+   for the re-seeded estimate to settle. Option (b) of three; restoring at once
+   and staying in MANUAL until the pilot switches were the others.
+7. **A transfer may take at most `I2cBus::kTransferTimeout` (5 ms)**, against
+   the Arduino default of 50 ms, so a dead part costs the sampling task a few
+   milliseconds per tick rather than enough to fly on stale data.
+
+**Verified on the Lolin.** A two-minute run raised no false detection. With
+the MPU-6500 soft-reset mid-run (a temporary build), the controller dropped to
+MANUAL_MODE within 0.1 s, the part was reconfigured, and ATTITUDE_MODE returned
+about 1.5 s after the reset: 100 ms before recovery starts, about 450 ms of
+power-up sequence, then the 1 s wait. No false launch was reported, and the
+attitude read level afterwards.
+
+**Not covered.** Up to one check interval (0.1 s) of the reset part's data is
+used before the read-back catches it. A part missing at boot is still disabled at boot: the aircraft
+should not be launched without one, and refusing loudly on the ground is the
+right outcome there. With ADR-070 that has become rare.
+

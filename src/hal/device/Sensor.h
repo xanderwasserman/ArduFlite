@@ -14,8 +14,8 @@
  *
  * THREADING CONTRACT — read before using any of this:
  *
- *   sample() and read() may be called ONLY from the sampling task that owns the
- *   device. A driver's cache is unsynchronised state: sample() writes it, read()
+ *   sample(), recover() and read() may be called ONLY from the sampling task
+ *   that owns the device. A driver's cache is unsynchronised state: sample() writes it, read()
  *   reads it, and there is no lock because a lock has no place in a 500 Hz path.
  *   Every other consumer reads the published SeqLock<ImuState>, never a driver.
  */
@@ -56,12 +56,32 @@ public:
 
     /// WHO_AM_I / ACK. Returns Status::NotPresent when the part is not fitted.
     virtual Status probe() = 0;
+
+    /// Configure the part from power-up. Blocks for its settling delays: boot only.
     virtual Status begin() = 0;
 
-    /// Perform the bus transaction(s) refreshing EVERY reading this chip provides.
-    /// The sampling task calls this once per device per tick.
-    /// THIS IS THE ONLY METHOD THAT TOUCHES THE BUS.
+    /**
+     * @brief Perform the bus transaction(s) refreshing EVERY reading this chip
+     *        provides. The sampling task calls this once per device per tick.
+     *
+     * A part that has lost its configuration (reset by a supply dip, for
+     * example) still answers with plausible-looking data. Drivers detect that
+     * by reading configuration back now and then, and from then on report
+     * Status::Corrupt and SensorHealth::Failed until recover() succeeds.
+     */
     virtual Status sample() = 0;
+
+    /**
+     * @brief Bring a failed part back: identify it, then configure it again.
+     *
+     * Advances by at most one step per call and never blocks; the sampling
+     * task calls it once per tick while a part is failing. A part that no
+     * longer identifies correctly is never written to.
+     *
+     * @return Busy while in progress, Ok once the part is working again, or an
+     *         error that ends this attempt (the next call starts a new one).
+     */
+    virtual Status recover(hal::Clock::time_point now) = 0;
 
     /// Drives decimation. The rate is read from the part rather than
     /// constants: the sampling loop computes taskRate / nativeRate_hz().

@@ -65,6 +65,7 @@ Status Esp32I2cBus::begin(std::uint32_t clockHz)
     if (handle == nullptr || i2c_master_bus_reset(handle) != ESP_OK) { return Status::IoError; }
 
     Wire.setClock(clockHz);
+    Wire.setTimeOut(static_cast<std::uint16_t>(kTransferTimeout.count()));
     _started = true;
     return Status::Ok;
 }

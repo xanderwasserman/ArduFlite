@@ -48,39 +48,79 @@ Status Bmp581::probe()
     return Status::Ok;
 }
 
-Status Bmp581::begin()
+InitStep Bmp581::initStep(std::uint8_t index, std::uint16_t /*attempt*/)
 {
     using namespace std::chrono_literals;
 
-    ARDUFLITE_TRY(_dev.writeReg(kRegCmd, kCmdSoftReset));
+    switch (index)
+    {
+        case 0:
+            // Identify before writing: configuring whatever else answers at
+            // this address is how an unrelated part gets bricked.
+            return { probe() == Status::Ok ? Status::Ok : Status::NotPresent };
 
-    // The part reloads its trimming from NVM during startup, exactly as the
-    // BMP280 does — the difference is that it applies the trimming ITSELF, so
-    // there is no coefficient block for us to read too early (ADR-030).
-    _scheduler.sleepFor(5ms);
+        case 1:
+            // The part reloads its trimming from NVM during startup, exactly as
+            // the BMP280 does — the difference is that it applies the trimming
+            // ITSELF, so there is no coefficient block for us to read too early
+            // (ADR-030).
+            return { _dev.writeReg(kRegCmd, kCmdSoftReset), 5ms };
 
-    // Pressure enabled, pressure oversampled x16 for resolution, temperature
-    // x1 — temperature is only needed to compensate pressure, which the part
-    // does internally, so oversampling it costs conversion time for nothing.
-    const std::uint8_t osr =
-        static_cast<std::uint8_t>((kOversampling1  << kOsrTempPos)  |
-                                  (kOversampling16 << kOsrPressPos) |
-                                  (1u              << kPressEnPos));
-    ARDUFLITE_TRY(_dev.writeReg(kRegOsrConfig, osr));
+        default:
+        {
+            // Pressure enabled, pressure oversampled x16 for resolution,
+            // temperature x1 — temperature is only needed to compensate
+            // pressure, which the part does internally, so oversampling it
+            // costs conversion time for nothing.
+            //
+            // Normal mode at 50 Hz, with deep-sleep disabled: a part that
+            // duty-cycles itself hands the altitude filter repeats of the same
+            // conversion. One conversion period passes before the first reading
+            // is meaningful.
+            Status status = _dev.writeReg(kRegOsrConfig, kOsrValue);
+            if (status == Status::Ok) { status = _dev.writeReg(kRegOdrConfig, kOdrValue); }
+            return { status, 25ms, true };
+        }
+    }
+}
 
-    // Normal mode at 50 Hz, with deep-sleep disabled: a part that duty-cycles
-    // itself hands the altitude filter repeats of the same conversion.
-    const std::uint8_t odr =
-        static_cast<std::uint8_t>((kModeNormal << kPwrModePos) |
-                                  (kOdr50Hz    << kOdrPos)     |
-                                  (1u          << kDeepDisPos));
-    ARDUFLITE_TRY(_dev.writeReg(kRegOdrConfig, odr));
+RegisterExpectation Bmp581::checkedRegister(std::uint8_t index) const
+{
+    return (index == 0) ? RegisterExpectation{ kRegOsrConfig, 0x7F, kOsrValue }
+                        : RegisterExpectation{ kRegOdrConfig, 0xFF, kOdrValue };
+}
 
-    // One conversion period before the first reading is meaningful.
-    _scheduler.sleepFor(25ms);
+Status Bmp581::readCheck(std::uint8_t reg, std::uint16_t& value)
+{
+    std::uint8_t byte = 0;
+    const Status status = _dev.readReg(reg, byte);
+    value = byte;
+    return status;
+}
 
+Status Bmp581::begin()
+{
+    const Status status = StagedInit::run(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        _scheduler);
+    if (status == Status::Ok) { configured(); }
+    return status;
+}
+
+Status Bmp581::recover(hal::Clock::time_point now)
+{
+    _health = device::SensorHealth::Failed;
+    const Status status = _recovery.advance(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        now);
+    if (status == Status::Ok) { configured(); }
+    return status;
+}
+
+void Bmp581::configured()
+{
+    _configuration.reset();
     _health = device::SensorHealth::Ok;
-    return Status::Ok;
 }
 
 Status Bmp581::sample()
@@ -93,6 +133,16 @@ Status Bmp581::sample()
     {
         _health = device::SensorHealth::Failed;
         return status;
+    }
+
+    const Status check = _configuration.poll(
+        kCheckedRegisters,
+        [this](std::uint8_t index) { return checkedRegister(index); },
+        [this](std::uint8_t reg, std::uint16_t& value) { return readCheck(reg, value); });
+    if (check == Status::Corrupt)
+    {
+        _health = device::SensorHealth::Failed;
+        return check;
     }
 
     // Compensated by the part. No polynomial, no coefficients.

@@ -24,6 +24,8 @@
 
 #include "src/hal/core/Result.h"
 #include "src/hal/device/Sensor.h"
+#include "src/hal/drivers/common/ConfigurationCheck.h"
+#include "src/hal/drivers/common/StagedInit.h"
 #include "src/hal/platform/Clock.h"
 #include "src/hal/platform/Scheduler.h"
 #include "src/hal/platform/RegisterDevice.h"
@@ -64,6 +66,7 @@ public:
     Status probe() override;
     Status begin() override;
     Status sample() override;
+    Status recover(hal::Clock::time_point now) override;
 
     /// x16/x16 oversampling with the IIR filter off gives a typical measurement
     /// time near 66 ms, i.e. ~15 Hz. InertialSubsystem decimates its reads from
@@ -106,6 +109,26 @@ public:
                                             std::int32_t fineTemperature);
 
 private:
+    /// CONFIG: t_sb = 0 (0.5 ms standby), filter off. See configure().
+    static constexpr std::uint8_t kConfigValue =
+        static_cast<std::uint8_t>(static_cast<std::uint8_t>(FilterCoefficient::Off) << 2);
+
+    /// CTRL_MEAS: osrs_t = x16, osrs_p = x16, mode = normal.
+    static constexpr std::uint8_t kCtrlMeasValue =
+        static_cast<std::uint8_t>((static_cast<std::uint8_t>(Oversampling::X16) << 5) |
+                                  (static_cast<std::uint8_t>(Oversampling::X16) << 2) |
+                                  0x03);
+
+    static constexpr std::uint8_t kCheckedRegisters = 2;
+
+    /// The power-up sequence, run by begin() and recover() (StagedInit).
+    InitStep initStep(std::uint8_t index, std::uint16_t attempt);
+
+    /// Read the trimming, then write CONFIG and CTRL_MEAS.
+    Status configure();
+
+    [[nodiscard]] RegisterExpectation checkedRegister(std::uint8_t index) const;
+
     hal::RegisterDevice& _dev;
     const hal::Clock&    _clock;
     hal::Scheduler&      _scheduler;
@@ -115,6 +138,9 @@ private:
     std::uint8_t       _chipId = 0;
 
     device::SensorHealth _health = device::SensorHealth::Unknown;
+
+    StagedInit         _recovery;
+    ConfigurationCheck _configuration;
 };
 
 } // namespace arduflite::drivers

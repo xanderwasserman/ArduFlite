@@ -112,6 +112,8 @@ add_executable(unit_tests
     # ── MAVLink ──────────────────────────────────────────────────────────────
     test_mavlink_params.cpp
     test_mavlink_endpoint.cpp
+    # ── Runtime sensor recovery ──────────────────────────────────────────────
+    test_sensor_recovery.cpp
 )
 
 find_package(Threads REQUIRED)

@@ -103,41 +103,56 @@ Status Bmp280::probe()
     return Status::Ok;
 }
 
-Status Bmp280::begin()
+InitStep Bmp280::initStep(std::uint8_t index, std::uint16_t attempt)
 {
     using namespace std::chrono_literals;
 
-    // Resetting means a warm reboot cannot inherit the previous run's
-    // configuration, but it brings an obligation: the part copies its factory
-    // trimming from NVM into the image registers during startup, and the
-    // calibration block reads back garbage until that finishes.
-    //
-    // Reading it early does not fail — it returns plausible-looking numbers that
-    // are simply wrong, and every pressure the aircraft ever computes is then
-    // wrong by an amount no bench check would flag as obviously broken. So poll
-    // the status bit rather than guessing at a delay.
-    ARDUFLITE_TRY(_dev.writeReg(kRegReset, kResetCommand));
-    _scheduler.sleepFor(2ms);   // datasheet t_startup, before STATUS is meaningful
-
-    constexpr int kMaxAttempts = 25;   // 25 x 2 ms = 50 ms, ~25x the typical wait
-    int attempts = 0;
-    for (;;)
+    switch (index)
     {
-        std::uint8_t status = 0;
-        ARDUFLITE_TRY(_dev.readReg(kRegStatus, status));
-        if ((status & kStatusImUpdate) == 0) { break; }
+        case 0:
+            // Identify before writing: configuring whatever else answers at
+            // this address is how an unrelated part gets bricked.
+            return { probe() == Status::Ok ? Status::Ok : Status::NotPresent };
 
-        if (++attempts >= kMaxAttempts)
+        case 1:
+            // Resetting means a warm reboot cannot inherit the previous run's
+            // configuration, but it brings an obligation: the part copies its
+            // factory trimming from NVM into the image registers during
+            // startup, and the calibration block reads back garbage until that
+            // finishes.
+            //
+            // Reading it early does not fail — it returns plausible-looking
+            // numbers that are simply wrong, and every pressure the aircraft
+            // ever computes is then wrong by an amount no bench check would flag
+            // as obviously broken. So poll the status bit rather than guessing
+            // at a delay. 2 ms is the datasheet t_startup, before STATUS is
+            // meaningful.
+            return { _dev.writeReg(kRegReset, kResetCommand), 2ms };
+
+        case 2:
         {
+            constexpr std::uint16_t kMaxAttempts = 25;   // 25 x 2 ms = 50 ms, ~25x the typical wait
+
+            std::uint8_t status = 0;
+            if (const Status s = _dev.readReg(kRegStatus, status); s != Status::Ok) { return { s }; }
+            if ((status & kStatusImUpdate) == 0) { return { Status::Ok }; }
+
             // Stuck asserted means the part is not completing startup. Refusing
             // here is the whole point: the alternative is a barometer that reads
             // confidently and wrongly for the entire flight.
-            _health = device::SensorHealth::Failed;
-            return Status::Timeout;
+            if (attempt + 1 >= kMaxAttempts) { return { Status::Timeout }; }
+            return { Status::Busy, 2ms };
         }
-        _scheduler.sleepFor(2ms);
-    }
 
+        default:
+            // Normal mode starts converting immediately, but the first result
+            // is not ready for one measurement period.
+            return { configure(), 100ms, true };
+    }
+}
+
+Status Bmp280::configure()
+{
     std::uint8_t raw[24]{};
     ARDUFLITE_TRY(_dev.readRegs(kRegCalibration, raw, sizeof(raw)));
 
@@ -157,11 +172,7 @@ Status Bmp280::begin()
     // An all-zero or all-0xFF calibration block means the read succeeded but the
     // part did not answer meaningfully. Compensation would silently produce
     // garbage pressure, so refuse here instead.
-    if (_cal.t1 == 0 || _cal.p1 == 0)
-    {
-        _health = device::SensorHealth::Failed;
-        return Status::IoError;
-    }
+    if (_cal.t1 == 0 || _cal.p1 == 0) { return Status::IoError; }
 
     // Pinned as byte assertions in test_bmp280.cpp: these are what the aircraft
     // flies with, and changing one silently changes filtering or oversampling.
@@ -176,20 +187,46 @@ Status Bmp280::begin()
     // series would change the vario's dynamics. That is a tuning decision to
     // make deliberately, against a flying aircraft, not a side effect of
     // swapping libraries.
-    ARDUFLITE_TRY(_dev.writeReg(kRegConfig,
-        static_cast<std::uint8_t>(static_cast<std::uint8_t>(FilterCoefficient::Off) << 2)));
+    ARDUFLITE_TRY(_dev.writeReg(kRegConfig, kConfigValue));
+    return _dev.writeReg(kRegCtrlMeas, kCtrlMeasValue);
+}
 
-    ARDUFLITE_TRY(_dev.writeReg(kRegCtrlMeas,
-        static_cast<std::uint8_t>((static_cast<std::uint8_t>(Oversampling::X16) << 5) |
-                                  (static_cast<std::uint8_t>(Oversampling::X16) << 2) |
-                                  0x03)));
+RegisterExpectation Bmp280::checkedRegister(std::uint8_t index) const
+{
+    // CONFIG bit 1 is reserved.
+    return (index == 0) ? RegisterExpectation{ kRegCtrlMeas, 0xFF, kCtrlMeasValue }
+                        : RegisterExpectation{ kRegConfig,   0xFD, kConfigValue };
+}
 
-    // Normal mode starts converting immediately, but the first result is not
-    // ready for one measurement period.
-    _scheduler.sleepFor(100ms);
+Status Bmp280::begin()
+{
+    const Status status = StagedInit::run(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        _scheduler);
+    if (status == Status::Ok)
+    {
+        _configuration.reset();
+        _health = device::SensorHealth::Ok;
+    }
+    else
+    {
+        _health = device::SensorHealth::Failed;
+    }
+    return status;
+}
 
-    _health = device::SensorHealth::Ok;
-    return Status::Ok;
+Status Bmp280::recover(hal::Clock::time_point now)
+{
+    _health = device::SensorHealth::Failed;
+    const Status status = _recovery.advance(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        now);
+    if (status == Status::Ok)
+    {
+        _configuration.reset();
+        _health = device::SensorHealth::Ok;
+    }
+    return status;
 }
 
 Status Bmp280::sample()
@@ -203,6 +240,21 @@ Status Bmp280::sample()
     {
         _health = device::SensorHealth::Failed;
         return s;
+    }
+
+    const Status check = _configuration.poll(
+        kCheckedRegisters,
+        [this](std::uint8_t index) { return checkedRegister(index); },
+        [this](std::uint8_t reg, std::uint16_t& value) {
+            std::uint8_t byte = 0;
+            const Status read = _dev.readReg(reg, byte);
+            value = byte;
+            return read;
+        });
+    if (check == Status::Corrupt)
+    {
+        _health = device::SensorHealth::Failed;
+        return check;
     }
 
     const std::int32_t rawPressure    = be20(raw + 0);

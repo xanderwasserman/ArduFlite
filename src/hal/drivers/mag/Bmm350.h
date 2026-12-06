@@ -27,6 +27,8 @@
 
 #include "src/hal/core/Result.h"
 #include "src/hal/device/Sensor.h"
+#include "src/hal/drivers/common/ConfigurationCheck.h"
+#include "src/hal/drivers/common/StagedInit.h"
 #include "src/hal/platform/Clock.h"
 #include "src/hal/platform/RegisterDevice.h"
 #include "src/hal/platform/Scheduler.h"
@@ -74,6 +76,7 @@ public:
     Status probe() override;
     Status begin() override;
     Status sample() override;
+    Status recover(hal::Clock::time_point now) override;
 
     [[nodiscard]] std::uint16_t nativeRate_hz() const override { return 100; }
     [[nodiscard]] const char*   name() const override { return "BMM350"; }
@@ -110,6 +113,22 @@ public:
     static constexpr float kLsbToDegC = 1.0f / (0.00204f * (1.0f / 1.5f) * 0.714607238769531f * 1048576.0f);
 
 private:
+    /// ODR 100 Hz, 4x averaging.
+    static constexpr std::uint8_t kAggrValue =
+        static_cast<std::uint8_t>(kOdr100Hz | (kAveraging4 << kAvgPos));
+
+    /// The power-up sequence, run by begin() and recover() (StagedInit).
+    InitStep initStep(std::uint8_t index, std::uint16_t attempt);
+
+    static constexpr std::uint8_t kCheckedRegisters = 2;
+    [[nodiscard]] RegisterExpectation checkedRegister(std::uint8_t index) const;
+
+    /// One register, discarding the I2C dummy prefix.
+    Status readCheck(std::uint8_t reg, std::uint16_t& value);
+
+    /// Mark the part configured: healthy, and its configuration trusted again.
+    void configured();
+
     Status readOtpWord(std::uint8_t address, std::uint16_t& out);
     Status dumpOtp();
     void   unpackCompensation(const std::uint16_t* otp);
@@ -125,6 +144,13 @@ private:
     Compensation _comp{};
 
     device::SensorHealth _health = device::SensorHealth::Unknown;
+
+    /// The factory trimming has been read. It never changes, so recovery does
+    /// not read it again.
+    bool _otpLoaded = false;
+
+    StagedInit         _recovery;
+    ConfigurationCheck _configuration;
 };
 
 } // namespace arduflite::drivers

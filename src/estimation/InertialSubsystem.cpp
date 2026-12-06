@@ -8,6 +8,8 @@
  */
 #include "src/estimation/InertialSubsystem.h"
 
+#include "src/estimation/GravityAttitude.h"
+
 #include <cmath>
 
 namespace arduflite::estimation {
@@ -22,6 +24,11 @@ bool finite(const Vec3f& v)
 bool withinMagnitude(const Vec3f& v, float limit)
 {
     return std::fabs(v.x) <= limit && std::fabs(v.y) <= limit && std::fabs(v.z) <= limit;
+}
+
+bool isHealthy(const device::Measurement& measurement)
+{
+    return measurement.health() == device::SensorHealth::Ok;
 }
 
 } // namespace
@@ -286,6 +293,55 @@ void InertialSubsystem::setReferencePressure_hpa(float hpa)
     _referencePressurePending.store(true, std::memory_order_release);
 }
 
+void InertialSubsystem::serviceDevices(hal::Clock::time_point now)
+{
+    // Every device is sampled, not just the selected one: reading all instances
+    // every tick is what leaves crossfading and median voting open as future
+    // selection policies without touching this loop again.
+    //
+    // A part that has been failing for kRecoveryDelay is recovered instead
+    // (ADR-071): recover() identifies and reconfigures it one step per tick,
+    // and it is not sampled until that completes. Recovery runs here, in the
+    // sampling task, because this task is the bus's only owner.
+    for (std::size_t i = 0; i < _devices.size() && i < kMaxDevices; ++i)
+    {
+        device::Sensor* device = _devices[i];
+        if (device == nullptr) { continue; }
+        DeviceRecovery& recovery = _recovery[i];
+
+        if (recovery.recovering || (recovery.failing && now >= recovery.nextAttempt))
+        {
+            const Status status = device->recover(now);
+            recovery.recovering = (status == Status::Busy);
+            if (status == Status::Ok)
+            {
+                recovery = DeviceRecovery{};
+            }
+            else if (!recovery.recovering)
+            {
+                recovery.nextAttempt = now + kRecoveryRetry;
+            }
+            continue;
+        }
+
+        if (++_sampleCounter[i] >= _sampleDivider[i])
+        {
+            _sampleCounter[i] = 0;
+            (void)device->sample();   // health is read below; a failure is not fatal here
+        }
+
+        if (device->health() == device::SensorHealth::Ok)
+        {
+            recovery.failing = false;
+        }
+        else if (!recovery.failing)
+        {
+            recovery.failing     = true;
+            recovery.nextAttempt = now + kRecoveryDelay;
+        }
+    }
+}
+
 void InertialSubsystem::tick(float dt_s)
 {
     // Callable before bind(): the CLI and telemetry hold a pointer to this from
@@ -309,23 +365,10 @@ void InertialSubsystem::tick(float dt_s)
     }
 
     // ── 1. sample, rate-aware. The ONLY bus access in the system ────────────
-    // Every device is sampled, not just the selected one: reading all instances
-    // every tick is what leaves crossfading and median voting open as future
-    // selection policies without touching this loop again.
-    for (std::size_t i = 0; i < _devices.size() && i < kMaxDevices; ++i)
-    {
-        device::Sensor* device = _devices[i];
-        if (device == nullptr) { continue; }
-
-        if (++_sampleCounter[i] >= _sampleDivider[i])
-        {
-            _sampleCounter[i] = 0;
-            (void)device->sample();   // health is read below; a failure is not fatal here
-        }
-    }
+    const auto now = (*_clock).now();
+    serviceDevices(now);
 
     // ── 2. choose instances ────────────────────────────────────────────────
-    const auto now = (*_clock).now();
     (*_selector).evaluate(now);
 
     // ── 3. read — cached, no bus ───────────────────────────────────────────
@@ -338,9 +381,12 @@ void InertialSubsystem::tick(float dt_s)
 
     if (accelerometer != nullptr && gyroscope != nullptr)
     {
+        // read() returns the part's cached data even when its last sample()
+        // failed, so the part's health is what says whether the data is current.
         device::AccelSample accelSample{};
         device::GyroSample  gyroSample{};
-        burstOk = accelerometer->read(accelSample) == Status::Ok &&
+        burstOk = isHealthy(*accelerometer) && isHealthy(*gyroscope) &&
+                  accelerometer->read(accelSample) == Status::Ok &&
                   gyroscope->read(gyroSample) == Status::Ok;
         rawAccel_g  = accelSample.accel_g;
         rawGyro_dps = gyroSample.rate_dps;
@@ -429,7 +475,19 @@ void InertialSubsystem::tick(float dt_s)
                          magValid && _magValidStreak >= _magEngageTicks;
 
     // ── 7. validate → health ───────────────────────────────────────────────
+    // While the readings were bad the estimate kept integrating stale rates, so
+    // when they come back it is re-seeded from gravity rather than left to
+    // converge from wherever it drifted. The filters' history is from the
+    // outage too.
+    const bool wasHealthy = _healthy;
     validate(filteredAccel_g, filteredGyro_dps, burstOk);
+    const bool reseed = !wasHealthy && _healthy;
+    if (reseed)
+    {
+        (*_estimator).setOrientation(attitudeFromGravity(bodyAccel_g, (*_estimator).euler_deg().yaw));
+        _accelFilter.reset();
+        _gyroFilter.reset();
+    }
 
     // ── 8. barometer, on decimation ticks only ─────────────────────────────
     float pressure_hpa = 0.0f;
@@ -454,7 +512,7 @@ void InertialSubsystem::tick(float dt_s)
         _baroTickCounter = 0;
 
         device::BaroSample baroSample{};
-        if (barometer->read(baroSample) == Status::Ok)
+        if (isHealthy(*barometer) && barometer->read(baroSample) == Status::Ok)
         {
             pressure_hpa = baroSample.pressure_pa / 100.0f;
 
@@ -474,18 +532,34 @@ void InertialSubsystem::tick(float dt_s)
     // The part converts at 100 Hz inside a 500 Hz tick, so the same reading is
     // fused several times. Harmless — the filter uses the field as a direction,
     // and a repeated direction applies a consistent correction.
-    if (fuseMag)
+    // Skipped on a re-seed tick: the seed is this tick's attitude.
+    if (!reseed)
     {
-        (*_estimator).updateWithMagnetometer(filteredGyro_dps, filteredAccel_g,
-                                             filteredMag_ut, dt_s);
-    }
-    else
-    {
-        (*_estimator).update(filteredGyro_dps, filteredAccel_g, dt_s);
+        if (fuseMag)
+        {
+            (*_estimator).updateWithMagnetometer(filteredGyro_dps, filteredAccel_g,
+                                                 filteredMag_ut, dt_s);
+        }
+        else
+        {
+            (*_estimator).update(filteredGyro_dps, filteredAccel_g, dt_s);
+        }
     }
 
     // ── 10. motion signals ─────────────────────────────────────────────────
-    const MotionSignals motion = _motion.update(filteredAccel_g, filteredGyro_dps, now);
+    // Only on valid readings. A failed or recovering part's data is stale or
+    // zero, and zero acceleration reads as a throw. The debounce windows
+    // restart instead, so motion seen before the outage cannot complete a
+    // launch the moment readings return, and no landing is reported meanwhile.
+    MotionSignals motion{};
+    if (burstOk)
+    {
+        motion = _motion.update(filteredAccel_g, filteredGyro_dps, now);
+    }
+    else
+    {
+        _motion.resetTimers(now);
+    }
 
     // ── 11. calibration, if any is pending ─────────────────────────────────
     // Raw, sensor-frame values, matching the frame the offsets are stored in.

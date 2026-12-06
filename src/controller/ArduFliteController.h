@@ -9,6 +9,7 @@
 #ifndef ARDU_FLITE_CONTROLLER_H
 #define ARDU_FLITE_CONTROLLER_H
 
+#include "src/controller/ImuFailover.h"
 #include "src/core/FlightTypes.h"
 #include "src/estimation/InertialSubsystem.h"
 #include "src/state/StateManagement.h"
@@ -369,7 +370,7 @@ private:
     std::atomic<bool> throttleCut{ true };   //< Throttle is cut by default
     // IMU failure recovery state
     ArduFliteMode savedModeBeforeImuFailure = ATTITUDE_MODE; //< Mode to restore when IMU recovers
-    bool imuFailureActive = false;                          //< True when in IMU failure MANUAL_MODE
+    ImuFailover   imuFailover;                              //< MANUAL_MODE on IMU failure, and when to return
     static constexpr std::uint32_t outerLoopMs = 10;
     static constexpr std::uint32_t innerLoopMs = 2;
 

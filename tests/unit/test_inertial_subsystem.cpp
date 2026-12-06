@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "hal_host/HostPlatform.h"
+#include "src/estimation/GravityAttitude.h"
 #include "src/estimation/InertialSubsystem.h"
 
 using namespace arduflite;
@@ -35,6 +36,12 @@ public:
     Status probe() override { return Status::Ok; }
     Status begin() override { return Status::Ok; }
     Status sample() override { ++sampleCount; return sampleResult; }
+    Status recover(hal::Clock::time_point) override
+    {
+        ++recoverCount;
+        if (recoverResult == Status::Ok) { healthValue = device::SensorHealth::Ok; }
+        return recoverResult;
+    }
 
     [[nodiscard]] std::uint16_t nativeRate_hz() const override { return rate_hz; }
     [[nodiscard]] const char* name() const override { return "FakeIMU"; }
@@ -53,6 +60,8 @@ public:
     int   sampleCount = 0;
     std::uint16_t rate_hz = 500;
     Status sampleResult = Status::Ok;
+    Status recoverResult = Status::Ok;
+    int    recoverCount  = 0;
     Status readResult   = Status::Ok;
     device::SensorHealth healthValue = device::SensorHealth::Ok;
 };
@@ -63,6 +72,7 @@ public:
     Status probe() override { return Status::Ok; }
     Status begin() override { return Status::Ok; }
     Status sample() override { ++sampleCount; return Status::Ok; }
+    Status recover(hal::Clock::time_point) override { return Status::Ok; }
 
     [[nodiscard]] std::uint16_t nativeRate_hz() const override { return rate_hz; }
     [[nodiscard]] const char* name() const override { return "FakeBaro"; }
@@ -88,6 +98,7 @@ public:
     Status probe() override { return Status::Ok; }
     Status begin() override { return Status::Ok; }
     Status sample() override { ++sampleCount; return Status::Ok; }
+    Status recover(hal::Clock::time_point) override { return Status::Ok; }
 
     [[nodiscard]] std::uint16_t nativeRate_hz() const override { return rate_hz; }
     [[nodiscard]] const char* name() const override { return "FakeMag"; }
@@ -773,6 +784,106 @@ TEST_F(SubsystemTest, ACalibrationThatNeverRunsTimesOutAndFreesTheService)
 
     EXPECT_EQ(subsystem->startCalibration(CalibrationService::Kind::Inertial), Status::Ok)
         << "a timed-out calibration must not leave the service busy";
+}
+
+// ── Runtime recovery (ADR-071) ──────────────────────────────────────────────
+
+TEST_F(SubsystemTest, AFailedPartIsUnhealthyEvenThoughItsCachedDataStillReads)
+{
+    build(defaultConfig());
+    subsystem->tick(0.002f);
+    ASSERT_TRUE(subsystem->healthy());
+
+    imu.healthValue = device::SensorHealth::Failed;   // read() still returns Ok
+    for (int i = 0; i < 20; ++i) { subsystem->tick(0.002f); }
+
+    EXPECT_FALSE(subsystem->healthy()) << "the cache is the last good reading, not a current one";
+}
+
+TEST_F(SubsystemTest, InvalidReadingsNeverLookLikeALaunch)
+{
+    build(defaultConfig());
+    const auto tickAt = [&](int ms) { clock.setUs(ms * 1000); subsystem->tick(0.002f); };
+    tickAt(0);
+
+    imu.healthValue   = device::SensorHealth::Failed;   // its cache now holds zeros
+    imu.recoverResult = Status::Busy;                   // and recovery takes a while
+    imu.accel_g       = Vec3f{};
+    for (int ms = 2; ms <= 200; ms += 2) { tickAt(ms); }
+    EXPECT_FALSE(subsystem->state().motion.launchDetected) << "zero acceleration from a failed part";
+
+    imu.recoverResult = Status::Ok;   // readings return, still in motion
+    tickAt(202);
+    EXPECT_FALSE(subsystem->state().motion.launchDetected)
+        << "the debounce starts again from the first valid reading";
+}
+
+TEST_F(SubsystemTest, AFailingPartIsRecoveredAfterADelayAndRetriedIfThatFails)
+{
+    build(defaultConfig());
+    imu.healthValue   = device::SensorHealth::Failed;
+    imu.recoverResult = Status::IoError;
+
+    const auto tickAt = [&](int ms) { clock.setUs(ms * 1000); subsystem->tick(0.002f); };
+
+    tickAt(0);
+    tickAt(99);
+    EXPECT_EQ(imu.recoverCount, 0) << "a single bad read must not reconfigure the part";
+
+    tickAt(100);
+    EXPECT_EQ(imu.recoverCount, 1);
+
+    tickAt(1099);
+    EXPECT_EQ(imu.recoverCount, 1) << "a failed attempt waits before the next";
+
+    imu.recoverResult = Status::Ok;
+    tickAt(1100);
+    EXPECT_EQ(imu.recoverCount, 2);
+
+    const int samplesBefore = imu.sampleCount;
+    tickAt(1102);
+    EXPECT_EQ(imu.sampleCount, samplesBefore + 1) << "sampled again once recovered";
+}
+
+TEST_F(SubsystemTest, APartIsNotSampledWhileItIsBeingRecovered)
+{
+    build(defaultConfig());
+    imu.healthValue   = device::SensorHealth::Failed;
+    imu.recoverResult = Status::Busy;
+
+    clock.setUs(0);
+    subsystem->tick(0.002f);
+    const int samplesBefore = imu.sampleCount;
+
+    for (int ms = 100; ms < 120; ms += 2)
+    {
+        clock.setUs(ms * 1000);
+        subsystem->tick(0.002f);
+    }
+    EXPECT_EQ(imu.recoverCount, 10) << "one step per tick";
+    EXPECT_EQ(imu.sampleCount, samplesBefore);
+}
+
+TEST_F(SubsystemTest, WhenReadingsReturnTheAttitudeIsReseededFromGravity)
+{
+    build(defaultConfig());
+    subsystem->tick(0.002f);
+
+    imu.readResult = Status::IoError;
+    for (int i = 0; i < 20; ++i) { subsystem->tick(0.002f); }
+    ASSERT_FALSE(subsystem->healthy());
+
+    imu.readResult = Status::Ok;
+    imu.accel_g    = Vec3f{ 0.0f, 0.5f, 0.866f };
+    const int updatesBefore = estimator.updateCount;
+    subsystem->tick(0.002f);
+
+    const Quaternion expected = attitudeFromGravity(imu.accel_g, estimator.euler_deg().yaw);
+    EXPECT_NEAR(estimator._q.w, expected.w, 1e-4f);
+    EXPECT_NEAR(estimator._q.x, expected.x, 1e-4f);
+    EXPECT_NEAR(estimator._q.y, expected.y, 1e-4f);
+    EXPECT_NEAR(estimator._q.z, expected.z, 1e-4f);
+    EXPECT_EQ(estimator.updateCount, updatesBefore) << "the seed is this tick's attitude";
 }
 
 // ── Degraded hardware ───────────────────────────────────────────────────────

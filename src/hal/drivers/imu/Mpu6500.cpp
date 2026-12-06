@@ -15,6 +15,33 @@ namespace {
 /// Range index -> register field, shifted into bits [4:3].
 constexpr std::uint8_t rangeBits(std::uint8_t index) { return static_cast<std::uint8_t>(index << 3); }
 
+/// No encoding for that range.
+constexpr std::uint8_t kNoRange = 0xFF;
+
+constexpr std::uint8_t accelRangeIndex(std::uint8_t g)
+{
+    switch (g)
+    {
+        case 2:  return 0;
+        case 4:  return 1;
+        case 8:  return 2;
+        case 16: return 3;
+        default: return kNoRange;
+    }
+}
+
+constexpr std::uint8_t gyroRangeIndex(std::uint16_t dps)
+{
+    switch (dps)
+    {
+        case 250:  return 0;
+        case 500:  return 1;
+        case 1000: return 2;
+        case 2000: return 3;
+        default:   return kNoRange;
+    }
+}
+
 /// Big-endian 16-bit, as the MPU emits.
 constexpr std::int16_t be16(const std::uint8_t* p)
 {
@@ -54,7 +81,7 @@ Status Mpu6500::probe()
     return Status::Ok;
 }
 
-Status Mpu6500::begin()
+InitStep Mpu6500::initStep(std::uint8_t index, std::uint16_t /*attempt*/)
 {
     // Reset, wake, then select the gyro PLL as clock source.
     //
@@ -65,22 +92,39 @@ Status Mpu6500::begin()
     // temperature-dependent, so it reproduces intermittently at best.
     using namespace std::chrono_literals;
 
-    ARDUFLITE_TRY(_dev.writeReg(kRegPwrMgmt1, 0x80));   // device reset
-    _scheduler.sleepFor(100ms);
+    switch (index)
+    {
+        case 0:
+            // Identify before writing: configuring whatever else answers at
+            // this address is how an unrelated part gets bricked.
+            return { probe() == Status::Ok ? Status::Ok : Status::NotPresent };
 
-    ARDUFLITE_TRY(_dev.writeReg(kRegPwrMgmt1, 0x00));   // wake, all sensors on
-    _scheduler.sleepFor(100ms);                          // registers settling
+        case 1:
+            return { _dev.writeReg(kRegPwrMgmt1, 0x80), 100ms };   // device reset
 
-    ARDUFLITE_TRY(_dev.writeReg(kRegPwrMgmt1, 0x01));   // clock = gyro X PLL
-    _scheduler.sleepFor(200ms);                          // PLL lock
+        case 2:
+            return { _dev.writeReg(kRegPwrMgmt1, 0x00), 100ms };   // wake; registers settling
 
+        case 3:
+            return { _dev.writeReg(kRegPwrMgmt1, 0x01), 200ms };   // clock = gyro X PLL; PLL lock
+
+        default:
+            break;
+    }
+
+    // Data is only meaningful once conversions have come through the 41 Hz
+    // filters; reported healthy before that, the first readings are near zero.
+    return { configure(), 50ms, true };
+}
+
+Status Mpu6500::configure()
+{
     ARDUFLITE_TRY(_dev.writeReg(kRegPwrMgmt2, 0x00));   // enable accel + gyro
 
     // Sample rate divider: 1000/(1+div) Hz. At the default 333 Hz the sampling
     // task reads faster than the device updates, so some reads repeat the
     // previous conversion.
-    const std::uint8_t div = static_cast<std::uint8_t>(1000u / _odr_hz - 1u);
-    ARDUFLITE_TRY(_dev.writeReg(kRegSmplrtDiv, div));
+    ARDUFLITE_TRY(_dev.writeReg(kRegSmplrtDiv, sampleRateDivider()));
 
     // Digital low-pass filters:
     //   gyro  42 Hz -> DLPF_CFG 3 in CONFIG[2:0], FCHOICE_B cleared in GYRO_CONFIG[1:0]
@@ -90,10 +134,50 @@ Status Mpu6500::begin()
     ARDUFLITE_TRY(updateBits(kRegAccelConfig2, 0x0F, 0x03));
 
     ARDUFLITE_TRY(setRange_dps(_gyroRange_dps));
-    ARDUFLITE_TRY(setRange_g(_accelRange_g));
+    return setRange_g(_accelRange_g);
+}
 
+std::uint8_t Mpu6500::sampleRateDivider() const
+{
+    return static_cast<std::uint8_t>(1000u / _odr_hz - 1u);
+}
+
+RegisterExpectation Mpu6500::checkedRegister(std::uint8_t index) const
+{
+    switch (index)
+    {
+        case 0:  return { kRegPwrMgmt1,     0x47, 0x01 };   // awake, gyro PLL clock
+        case 1:  return { kRegPwrMgmt2,     0x3F, 0x00 };   // all axes enabled
+        case 2:  return { kRegSmplrtDiv,    0xFF, sampleRateDivider() };
+        case 3:  return { kRegConfig,       0x07, 0x03 };
+        case 4:  return { kRegGyroConfig,   0x1B, rangeBits(gyroRangeIndex(_gyroRange_dps)) };
+        default: return { kRegAccelConfig,  0x18, rangeBits(accelRangeIndex(_accelRange_g)) };
+    }
+}
+
+void Mpu6500::configured()
+{
+    _configuration.reset();
     _health = device::SensorHealth::Ok;
-    return Status::Ok;
+}
+
+Status Mpu6500::begin()
+{
+    const Status status = StagedInit::run(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        _scheduler);
+    if (status == Status::Ok) { configured(); }
+    return status;
+}
+
+Status Mpu6500::recover(hal::Clock::time_point now)
+{
+    _health = device::SensorHealth::Failed;
+    const Status status = _recovery.advance(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        now);
+    if (status == Status::Ok) { configured(); }
+    return status;
 }
 
 Status Mpu6500::sample()
@@ -107,6 +191,21 @@ Status Mpu6500::sample()
     {
         _health = device::SensorHealth::Failed;
         return s;
+    }
+
+    const Status check = _configuration.poll(
+        kCheckedRegisters,
+        [this](std::uint8_t index) { return checkedRegister(index); },
+        [this](std::uint8_t reg, std::uint16_t& value) {
+            std::uint8_t byte = 0;
+            const Status read = _dev.readReg(reg, byte);
+            value = byte;
+            return read;
+        });
+    if (check == Status::Corrupt)
+    {
+        _health = device::SensorHealth::Failed;
+        return check;
     }
 
     const auto now = _clock.now();
@@ -143,15 +242,9 @@ Status Mpu6500::read(device::GyroSample& out) const
 
 Status Mpu6500::setRange_g(std::uint8_t g)
 {
-    std::uint8_t index = 0;
-    switch (g)
-    {
-        case 2:  index = 0; break;
-        case 4:  index = 1; break;
-        case 8:  index = 2; break;
-        case 16: index = 3; break;
-        default: return Status::InvalidArg;
-    }
+    const std::uint8_t index = accelRangeIndex(g);
+    if (index == kNoRange) { return Status::InvalidArg; }
+
     _accelRange_g = g;
     _accelScale   = static_cast<float>(g) / 32768.0f;
     return updateBits(kRegAccelConfig, 0x18, rangeBits(index));
@@ -159,15 +252,9 @@ Status Mpu6500::setRange_g(std::uint8_t g)
 
 Status Mpu6500::setRange_dps(std::uint16_t dps)
 {
-    std::uint8_t index = 0;
-    switch (dps)
-    {
-        case 250:  index = 0; break;
-        case 500:  index = 1; break;
-        case 1000: index = 2; break;
-        case 2000: index = 3; break;
-        default: return Status::InvalidArg;
-    }
+    const std::uint8_t index = gyroRangeIndex(dps);
+    if (index == kNoRange) { return Status::InvalidArg; }
+
     _gyroRange_dps = dps;
     _gyroScale     = static_cast<float>(dps) / 32768.0f;
     return updateBits(kRegGyroConfig, 0x18, rangeBits(index));

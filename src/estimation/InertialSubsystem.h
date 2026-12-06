@@ -230,6 +230,12 @@ private:
     static constexpr float kMinDt_s = 0.000001f;
     static constexpr float kMaxDt_s = 0.05f;
 
+    /// How long a part stays failing before recover() is tried, so a single
+    /// bad read does not reconfigure it, and how long to wait after an attempt
+    /// fails before the next.
+    static constexpr std::chrono::milliseconds kRecoveryDelay{ 100 };
+    static constexpr std::chrono::milliseconds kRecoveryRetry{ 1000 };
+
     /// Squared magnitude below which a magnetic reading is treated as absent.
     /// Earth's field is 25-65 uT everywhere, so 1 uT rejects only a dead part,
     /// never a real measurement. Squared to avoid a sqrt in the tick.
@@ -300,6 +306,18 @@ private:
     static constexpr std::size_t kMaxDevices = 8;
     std::uint16_t _sampleDivider[kMaxDevices]{};
     std::uint16_t _sampleCounter[kMaxDevices]{};
+
+    /// Runtime recovery of one part (ADR-071). Index matches Dependencies::devices.
+    struct DeviceRecovery
+    {
+        bool failing    = false;   ///< unhealthy since the last good sample
+        bool recovering = false;   ///< a recover() is in progress
+        hal::Clock::time_point nextAttempt{};
+    };
+    DeviceRecovery _recovery[kMaxDevices]{};
+
+    /// Sample, or advance recovery of, every part. The only bus access.
+    void serviceDevices(hal::Clock::time_point now);
 };
 
 } // namespace arduflite::estimation

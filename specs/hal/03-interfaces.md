@@ -411,6 +411,9 @@ public:
 class I2cBus {
 public:
     virtual ~I2cBus() = default;
+    // A transfer fails within this rather than stalling the sampling task (ADR-071).
+    static constexpr std::chrono::milliseconds kTransferTimeout{ 5 };
+
     // Leaves the bus idle and released: a device a warm reset left mid-transfer
     // is clocked free (bus clear) before anything is addressed. ADR-070.
     virtual Status begin(uint32_t clockHz) = 0;
@@ -564,12 +567,17 @@ public:
     virtual ~Sensor() = default;
 
     virtual Status   probe() = 0;          // WHO_AM_I / ACK; NotPresent if absent
-    virtual Status   begin() = 0;
+    virtual Status   begin() = 0;          // blocking bring-up, boot only
 
     // Perform the bus transaction(s) that refresh EVERY reading this chip
     // provides. The sampling task calls this once per device per tick.
-    // This is the ONLY method that touches the bus.
+    // Reads configuration back now and then; a part that lost it reports
+    // Corrupt and Failed until recover() succeeds (ADR-071).
     virtual Status   sample() = 0;
+
+    // Identify and reconfigure a failed part, one step per call, never
+    // blocking. Busy while in progress. Sampling task only (ADR-071).
+    virtual Status   recover(Clock::time_point now) = 0;
 
     virtual uint16_t nativeRate_hz() const = 0;
     virtual const char*  name() const = 0;     // "MPU-6500", "ADXL345"

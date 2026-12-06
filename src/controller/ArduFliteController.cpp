@@ -665,12 +665,13 @@ void ArduFliteController::InnerLoopTask(void* parameters)
                 localManualCommand  = controller->pilotManualCommand;
                 localThrottle       = controller->pilotThrottleSetpoint;
                 // IMU health state machine — inline with state read to avoid second lock
-                if (!imuHealthy && !controller->imuFailureActive)
+                const ImuFailover::Transition transition =
+                    controller->imuFailover.update(imuHealthy, nowTick);
+                if (transition == ImuFailover::Transition::Failed)
                 {
                     if (controller->mode != MANUAL_MODE) {
                         controller->savedModeBeforeImuFailure = controller->mode;
                     }
-                    controller->imuFailureActive = true;
                     controller->mode = MANUAL_MODE;
                     localMode = MANUAL_MODE;
 
@@ -683,10 +684,9 @@ void ArduFliteController::InnerLoopTask(void* parameters)
                     localManualCommand = {};
                     shouldEnterFailure = true;
                 }
-                else if (imuHealthy && controller->imuFailureActive)
+                else if (transition == ImuFailover::Transition::Recovered)
                 {
                     modeToRestore = controller->savedModeBeforeImuFailure;
-                    controller->imuFailureActive = false;
                     controller->mode = modeToRestore;
                     localMode = modeToRestore;
 

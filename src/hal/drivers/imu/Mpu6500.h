@@ -20,6 +20,8 @@
 
 #include "src/hal/core/Result.h"
 #include "src/hal/device/Sensor.h"
+#include "src/hal/drivers/common/ConfigurationCheck.h"
+#include "src/hal/drivers/common/StagedInit.h"
 #include "src/hal/platform/Clock.h"
 #include "src/hal/platform/Scheduler.h"
 #include "src/hal/platform/RegisterDevice.h"
@@ -55,6 +57,7 @@ public:
     Status probe() override;
     Status begin() override;
     Status sample() override;
+    Status recover(hal::Clock::time_point now) override;
 
     [[nodiscard]] std::uint16_t nativeRate_hz() const override { return _odr_hz; }
     [[nodiscard]] const char*   name()   const override { return "MPU-6500"; }
@@ -80,6 +83,21 @@ protected:
     /// Read-modify-write, for the range and filter fields.
     Status updateBits(std::uint8_t reg, std::uint8_t mask, std::uint8_t value);
 
+    /// The power-up sequence, run by begin() and recover() (StagedInit).
+    InitStep initStep(std::uint8_t index, std::uint16_t attempt);
+
+    /// The register writes after reset and clock selection: no delays needed.
+    Status configure();
+
+    [[nodiscard]] std::uint8_t sampleRateDivider() const;
+
+    /// The registers configure() sets, as the ConfigurationCheck reads them back.
+    static constexpr std::uint8_t kCheckedRegisters = 6;
+    [[nodiscard]] RegisterExpectation checkedRegister(std::uint8_t index) const;
+
+    /// Mark the part configured: healthy, and its configuration trusted again.
+    void configured();
+
     hal::RegisterDevice& _dev;
     const hal::Clock&    _clock;
     hal::Scheduler&      _scheduler;
@@ -97,6 +115,9 @@ protected:
     float _gyroScale  = 500.0f / 32768.0f;
 
     device::SensorHealth _health = device::SensorHealth::Unknown;
+
+    StagedInit         _recovery;
+    ConfigurationCheck _configuration;
 };
 
 } // namespace arduflite::drivers

@@ -168,37 +168,88 @@ void Bmm350::unpackCompensation(const std::uint16_t* otp)
     _comp.crossZY = fixSign((otp[kOtpCrossZY] & kMsbMask) >> 8, 8) / 800.0f;
 }
 
-Status Bmm350::begin()
+InitStep Bmm350::initStep(std::uint8_t index, std::uint16_t /*attempt*/)
 {
     using namespace std::chrono_literals;
 
-    _scheduler.sleepFor(3ms);                              // start-up from power-on
-    ARDUFLITE_TRY(_dev.writeReg(kRegCmd, kCmdSoftReset));
-    _scheduler.sleepFor(24ms);                             // Bosch's soft-reset delay
+    switch (index)
+    {
+        case 0:
+            // Identify before writing: configuring whatever else answers at
+            // this address is how an unrelated part gets bricked. 3 ms is the
+            // start-up time from power-on.
+            return { probe() == Status::Ok ? Status::Ok : Status::NotPresent, 3ms };
 
-    // The trimming must be read before any measurement is meaningful — unlike
-    // the BMP581, this part applies none of it itself.
-    ARDUFLITE_TRY(dumpOtp());
+        case 1:
+            return { _dev.writeReg(kRegCmd, kCmdSoftReset), 24ms };   // Bosch's soft-reset delay
 
-    // Magnetic reset (bit-reset then flux-guide) degausses the sensor. Skipping
-    // it leaves a remanent offset from whatever field the part last saw, which
-    // on an airframe means the last time a motor ran.
-    ARDUFLITE_TRY(_dev.writeReg(kRegPmuCmd, 0x07));        // BR
-    _scheduler.sleepFor(14ms);
-    ARDUFLITE_TRY(_dev.writeReg(kRegPmuCmd, 0x05));        // FGR
-    _scheduler.sleepFor(18ms);
+        case 2:
+        {
+            // The trimming must be read before any measurement is meaningful —
+            // unlike the BMP581, this part applies none of it itself. Reading it
+            // blocks for its own polling, which is why it happens once, at boot.
+            if (!_otpLoaded)
+            {
+                if (const Status s = dumpOtp(); s != Status::Ok) { return { s }; }
+                _otpLoaded = true;
+            }
 
-    ARDUFLITE_TRY(_dev.writeReg(kRegPmuCmdAxisEn, kEnableXyz));
+            // Magnetic reset (bit-reset then flux-guide) degausses the sensor.
+            // Skipping it leaves a remanent offset from whatever field the part
+            // last saw, which on an airframe means the last time a motor ran.
+            return { _dev.writeReg(kRegPmuCmd, 0x07), 14ms };   // BR
+        }
 
-    const std::uint8_t aggr =
-        static_cast<std::uint8_t>(kOdr100Hz | (kAveraging4 << kAvgPos));
-    ARDUFLITE_TRY(_dev.writeReg(kRegPmuCmdAggr, aggr));
+        case 3:
+            return { _dev.writeReg(kRegPmuCmd, 0x05), 18ms };   // FGR
 
-    ARDUFLITE_TRY(_dev.writeReg(kRegPmuCmd, kPmuCmdNormal));
-    _scheduler.sleepFor(40ms);
+        default:
+        {
+            Status status = _dev.writeReg(kRegPmuCmdAxisEn, kEnableXyz);
+            if (status == Status::Ok) { status = _dev.writeReg(kRegPmuCmdAggr, kAggrValue); }
+            if (status == Status::Ok) { status = _dev.writeReg(kRegPmuCmd, kPmuCmdNormal); }
+            return { status, 40ms, true };
+        }
+    }
+}
 
+RegisterExpectation Bmm350::checkedRegister(std::uint8_t index) const
+{
+    return (index == 0) ? RegisterExpectation{ kRegPmuCmdAggr,   0x3F, kAggrValue }
+                        : RegisterExpectation{ kRegPmuCmdAxisEn, 0x07, kEnableXyz };
+}
+
+Status Bmm350::readCheck(std::uint8_t reg, std::uint16_t& value)
+{
+    std::uint8_t raw[kI2cDummyBytes + 1]{};
+    const Status status = _dev.readRegs(reg, raw, sizeof(raw));
+    value = raw[kI2cDummyBytes];
+    return status;
+}
+
+Status Bmm350::begin()
+{
+    const Status status = StagedInit::run(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        _scheduler);
+    if (status == Status::Ok) { configured(); }
+    return status;
+}
+
+Status Bmm350::recover(hal::Clock::time_point now)
+{
+    _health = device::SensorHealth::Failed;
+    const Status status = _recovery.advance(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        now);
+    if (status == Status::Ok) { configured(); }
+    return status;
+}
+
+void Bmm350::configured()
+{
+    _configuration.reset();
     _health = device::SensorHealth::Ok;
-    return Status::Ok;
 }
 
 Status Bmm350::sample()
@@ -210,6 +261,16 @@ Status Bmm350::sample()
     {
         _health = device::SensorHealth::Failed;
         return status;
+    }
+
+    const Status check = _configuration.poll(
+        kCheckedRegisters,
+        [this](std::uint8_t index) { return checkedRegister(index); },
+        [this](std::uint8_t reg, std::uint16_t& value) { return readCheck(reg, value); });
+    if (check == Status::Corrupt)
+    {
+        _health = device::SensorHealth::Failed;
+        return check;
     }
 
     const std::uint8_t* data = raw + kI2cDummyBytes;

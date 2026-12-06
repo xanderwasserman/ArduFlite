@@ -11,6 +11,7 @@
 #ifndef ARDUFLITE_HAL_PLATFORM_BUSES_H
 #define ARDUFLITE_HAL_PLATFORM_BUSES_H
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
@@ -29,6 +30,11 @@ public:
     static constexpr std::uint8_t kMaxDevices = 8;
 
     virtual ~I2cBus() = default;
+
+    /// The longest a transfer may take before it fails. The sampling task reads
+    /// every part each tick, and a dead or stuck device must cost it a few
+    /// milliseconds, not a stretch long enough to fly on stale data.
+    static constexpr std::chrono::milliseconds kTransferTimeout{ 5 };
 
     /**
      * @brief Start the bus, idle and released.

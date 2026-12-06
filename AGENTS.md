@@ -174,6 +174,7 @@ ArduFlite/
 │   │   ├── platform/                 # Clock, Mutex, Scheduler, Watchdog, Buses, ByteStream, Io, Storage
 │   │   ├── device/                   # Sensor, Actuator, RcLink, Peripherals (role interfaces)
 │   │   ├── drivers/                  # Concrete chips: imu/, baro/, rc/, out/, log/, indicator/
+│   │   │   └── common/               # StagedInit, ConfigurationCheck: shared by sensor drivers
 │   │   ├── protocol/                 # Wire formats shared by a driver and an adapter (CRSF)
 │   │   ├── esp32/                    # ESP32 platform implementations
 │   │   └── board/                    # Descriptors + composition root
@@ -322,6 +323,13 @@ ArduFlite/
    - Declare it in the board descriptor and construct it in `Board::beginSensors()`
    - Do NOT give it its own task: `InertialSubsystem` samples every declared
      sensor on one tick, decimated by each part's `nativeRate_hz()`
+   - Write the power-up sequence once, as `initStep(index, attempt)`, and run it
+     through `drivers::StagedInit`: blocking in `begin()`, one step per call in
+     `recover()`. Step 0 identifies the part, so recovery never writes to
+     something else. Never sleep in `sample()` or `recover()` (ADR-071)
+   - Declare the configuration registers you set and poll them from `sample()`
+     through `drivers::ConfigurationCheck`, so a part that resets itself is
+     reported Failed instead of returning plausible stale data
    - Document calibration procedures in comments and README
 
 5. **Testing**

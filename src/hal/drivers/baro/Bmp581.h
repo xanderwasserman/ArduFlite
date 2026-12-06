@@ -25,6 +25,8 @@
 
 #include "src/hal/core/Result.h"
 #include "src/hal/device/Sensor.h"
+#include "src/hal/drivers/common/ConfigurationCheck.h"
+#include "src/hal/drivers/common/StagedInit.h"
 #include "src/hal/platform/Clock.h"
 #include "src/hal/platform/RegisterDevice.h"
 #include "src/hal/platform/Scheduler.h"
@@ -66,6 +68,7 @@ public:
     Status probe() override;
     Status begin() override;
     Status sample() override;
+    Status recover(hal::Clock::time_point now) override;
 
     /// Configured ODR. InertialSubsystem decimates its reads against this
     /// (ADR-046), so it must describe what the part actually produces.
@@ -79,6 +82,29 @@ public:
     [[nodiscard]] std::uint8_t chipId() const { return _chipId; }
 
 private:
+    /// Pressure enabled, pressure oversampled x16, temperature x1.
+    static constexpr std::uint8_t kOsrValue =
+        static_cast<std::uint8_t>((kOversampling1  << kOsrTempPos)  |
+                                  (kOversampling16 << kOsrPressPos) |
+                                  (1u              << kPressEnPos));
+
+    /// Normal mode at 50 Hz, deep sleep disabled.
+    static constexpr std::uint8_t kOdrValue =
+        static_cast<std::uint8_t>((kModeNormal << kPwrModePos) |
+                                  (kOdr50Hz    << kOdrPos)     |
+                                  (1u          << kDeepDisPos));
+
+    /// The power-up sequence, run by begin() and recover() (StagedInit).
+    InitStep initStep(std::uint8_t index, std::uint16_t attempt);
+
+    static constexpr std::uint8_t kCheckedRegisters = 2;
+    [[nodiscard]] RegisterExpectation checkedRegister(std::uint8_t index) const;
+
+    /// Mark the part configured: healthy, and its configuration trusted again.
+    void configured();
+
+    Status readCheck(std::uint8_t reg, std::uint16_t& value);
+
     hal::RegisterDevice& _dev;
     const hal::Clock&    _clock;
     hal::Scheduler&      _scheduler;
@@ -87,6 +113,9 @@ private:
     std::uint8_t       _chipId = 0;
 
     device::SensorHealth _health = device::SensorHealth::Unknown;
+
+    StagedInit         _recovery;
+    ConfigurationCheck _configuration;
 };
 
 } // namespace arduflite::drivers

@@ -34,6 +34,7 @@ class SimImu final : public device::Sensor,
 public:
     Status probe() override { return Status::Ok; }
     Status begin() override { return Status::Ok; }
+    Status recover(hal::Clock::time_point) override { return Status::Ok; }
 
     Status sample() override
     {
@@ -89,6 +90,7 @@ class SimBarometer final : public device::Sensor, public device::Barometer
 public:
     Status probe() override { return Status::Ok; }
     Status begin() override { return Status::Ok; }
+    Status recover(hal::Clock::time_point) override { return Status::Ok; }
     Status sample() override { ++sampleCount; return Status::Ok; }
 
     [[nodiscard]] std::uint16_t nativeRate_hz() const override { return 25; }

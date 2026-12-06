@@ -23,6 +23,34 @@ constexpr std::int16_t le16s(const std::uint8_t* p)
     return static_cast<std::int16_t>(le16(p));
 }
 
+/// No encoding for that range.
+constexpr std::uint8_t kNoRange = 0xFF;
+
+constexpr std::uint8_t accelRangeIndex(std::uint8_t g)
+{
+    switch (g)
+    {
+        case 2:  return 0;
+        case 4:  return 1;
+        case 8:  return 2;
+        case 16: return 3;
+        default: return kNoRange;
+    }
+}
+
+constexpr std::uint8_t gyroRangeIndex(std::uint16_t dps)
+{
+    switch (dps)
+    {
+        case 125:  return 0;
+        case 250:  return 1;
+        case 500:  return 2;
+        case 1000: return 3;
+        case 2000: return 4;
+        default:   return kNoRange;
+    }
+}
+
 } // namespace
 
 Status Bmi323::readWord(std::uint8_t reg, std::uint16_t& out) const
@@ -74,39 +102,81 @@ Status Bmi323::probe()
     return Status::Ok;
 }
 
-Status Bmi323::begin()
+InitStep Bmi323::initStep(std::uint8_t index, std::uint16_t /*attempt*/)
 {
     using namespace std::chrono_literals;
 
-    ARDUFLITE_TRY(writeWord(kRegCmd, kCmdSoftReset));
+    switch (index)
+    {
+        case 0:
+            // Identify before writing: configuring whatever else answers at
+            // this address is how an unrelated part gets bricked.
+            return { probe() == Status::Ok ? Status::Ok : Status::NotPresent };
 
-    // Bosch's driver waits 1500 us after a soft reset before touching anything.
-    // Rounded up to a whole millisecond: this runs once, at boot.
-    _scheduler.sleepFor(2ms);
+        case 1:
+            // Bosch's driver waits 1500 us after a soft reset before touching
+            // anything. Rounded up to a whole millisecond.
+            return { writeWord(kRegCmd, kCmdSoftReset), 2ms };
 
-    // The reset drops the part back to suspend mode, so the chip ID has to be
-    // re-read to bring the interface up before configuration.
-    std::uint16_t ignored = 0;
-    (void)readWord(kRegChipId, ignored);
+        default:
+        {
+            // The reset drops the part back to suspend mode, so the chip ID has
+            // to be re-read to bring the interface up before configuration.
+            std::uint16_t ignored = 0;
+            (void)readWord(kRegChipId, ignored);
 
-    // High-performance mode on both, so neither duty-cycles. A 500 Hz control
-    // loop reading a duty-cycled sensor gets repeats.
-    const std::uint16_t accConf =
-        static_cast<std::uint16_t>(kOdr400Hz) |
-        static_cast<std::uint16_t>(kModeHighPerformance << kModePos);
-    const std::uint16_t gyrConf =
-        static_cast<std::uint16_t>(kOdr400Hz) |
-        static_cast<std::uint16_t>(kModeHighPerformance << kModePos);
+            // High-performance mode on both, so neither duty-cycles. A 500 Hz
+            // control loop reading a duty-cycled sensor gets repeats. Ranges are
+            // part of the same words.
+            Status status = writeWord(kRegAccConf, confWord(accelRangeIndex(_accelRange_g)));
+            if (status == Status::Ok)
+            {
+                status = writeWord(kRegGyrConf, confWord(gyroRangeIndex(_gyroRange_dps)));
+            }
+            // Data is only meaningful once the first conversions are in.
+            return { status, 20ms, true };
+        }
+    }
+}
 
-    ARDUFLITE_TRY(writeWord(kRegAccConf, accConf));
-    ARDUFLITE_TRY(writeWord(kRegGyrConf, gyrConf));
+std::uint16_t Bmi323::confWord(std::uint8_t rangeIndex) const
+{
+    return static_cast<std::uint16_t>(kOdr400Hz |
+                                      (rangeIndex << kRangePos) |
+                                      (kModeHighPerformance << kModePos));
+}
 
-    // Ranges last: they read-modify-write the same registers just written.
-    ARDUFLITE_TRY(setRange_g(_accelRange_g));
-    ARDUFLITE_TRY(setRange_dps(_gyroRange_dps));
+RegisterExpectation Bmi323::checkedRegister(std::uint8_t index) const
+{
+    constexpr std::uint16_t kMask = kOdrMask | kRangeMask | kModeMask;
+    return (index == 0)
+        ? RegisterExpectation{ kRegAccConf, kMask, confWord(accelRangeIndex(_accelRange_g)) }
+        : RegisterExpectation{ kRegGyrConf, kMask, confWord(gyroRangeIndex(_gyroRange_dps)) };
+}
 
+Status Bmi323::begin()
+{
+    const Status status = StagedInit::run(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        _scheduler);
+    if (status == Status::Ok) { configured(); }
+    return status;
+}
+
+Status Bmi323::recover(hal::Clock::time_point now)
+{
+    _health = device::SensorHealth::Failed;
+    const Status status = _recovery.advance(
+        [this](std::uint8_t index, std::uint16_t attempt) { return initStep(index, attempt); },
+        now);
+    if (status == Status::Ok) { configured(); }
+    return status;
+}
+
+void Bmi323::configured()
+{
+    _configuration.reset();
     _health = device::SensorHealth::Ok;
-    return Status::Ok;
 }
 
 Status Bmi323::sample()
@@ -120,6 +190,16 @@ Status Bmi323::sample()
     {
         _health = device::SensorHealth::Failed;
         return status;
+    }
+
+    const Status check = _configuration.poll(
+        kCheckedRegisters,
+        [this](std::uint8_t index) { return checkedRegister(index); },
+        [this](std::uint8_t reg, std::uint16_t& value) { return readWord(reg, value); });
+    if (check == Status::Corrupt)
+    {
+        _health = device::SensorHealth::Failed;
+        return check;
     }
 
     const std::uint8_t* data = raw + kI2cDummyBytes;
@@ -144,15 +224,8 @@ Status Bmi323::read(device::GyroSample& out)  const { out = _gyro;  return Statu
 
 Status Bmi323::setRange_g(std::uint8_t g)
 {
-    std::uint8_t index = 0;
-    switch (g)
-    {
-        case 2:  index = 0; break;
-        case 4:  index = 1; break;
-        case 8:  index = 2; break;
-        case 16: index = 3; break;
-        default: return Status::InvalidArg;
-    }
+    const std::uint8_t index = accelRangeIndex(g);
+    if (index == kNoRange) { return Status::InvalidArg; }
 
     _accelRange_g = g;
     _accelScale   = static_cast<float>(g) / 32768.0f;
@@ -161,16 +234,8 @@ Status Bmi323::setRange_g(std::uint8_t g)
 
 Status Bmi323::setRange_dps(std::uint16_t dps)
 {
-    std::uint8_t index = 0;
-    switch (dps)
-    {
-        case 125:  index = 0; break;
-        case 250:  index = 1; break;
-        case 500:  index = 2; break;
-        case 1000: index = 3; break;
-        case 2000: index = 4; break;
-        default: return Status::InvalidArg;
-    }
+    const std::uint8_t index = gyroRangeIndex(dps);
+    if (index == kNoRange) { return Status::InvalidArg; }
 
     _gyroRange_dps = dps;
     _gyroScale     = static_cast<float>(dps) / 32768.0f;

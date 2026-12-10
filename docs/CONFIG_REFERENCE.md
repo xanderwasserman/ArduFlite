@@ -29,11 +29,12 @@ JSON export and import are available over the web API (`/api/config/export`,
 > `*.headroom`, `rate.*.outlimit`, `servo.wing_design`) are unchanged — the absence of
 > a suffix is itself informative.
 >
-> **Wipe NVS after flashing.** Renamed keys hash to new NVS entries, so v1 values are
-> not found and the code defaults apply. Those defaults are the current flying values.
-> Without a wipe, keys that kept their names keep their values — including integers,
-> switches and strings that older firmware stored as typed NVS entries, which are
-> converted on the first boot.
+> **Upgrading starts from the defaults.** Configuration saved by firmware before v2 is
+> not read, renamed or not: every parameter starts from its code default, and those
+> defaults are the current flying values. The first boot after the upgrade logs
+> `settings from firmware before v2 were found and NOT loaded`. Re-apply any tuning
+> that differs from the defaults. The old values stay in flash, untouched, so flashing
+> the older firmware back finds them again.
 
 ## Table of Contents
 

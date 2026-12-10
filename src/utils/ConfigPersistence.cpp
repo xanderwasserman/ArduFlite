@@ -166,15 +166,15 @@ void ConfigPersistence::begin() {
     
     if (_initialized) return;
     
-    const arduflite::Status opened = store().begin();
-    if (opened == arduflite::Status::Corrupt) {
-        // Usable, but a value saved by older firmware was lost: its key will
-        // load its default. Said once here, because the load cannot tell.
-        LOG_ERR("NVS: a value saved by older firmware could not be converted - "
-                "check the configuration against your notes");
-    } else if (opened != arduflite::Status::Ok) {
-        LOG_ERR("Failed to open NVS namespace: %s", CONFIG_NVS_NAMESPACE);
+    if (store().begin() != arduflite::Status::Ok) {
+        LOG_ERR("Config store failed to open - parameters will not persist");
         return;
+    }
+    if (store().foundLegacyData()) {
+        // ADR-040: the older settings are not carried over. Said once, on the
+        // first boot after the upgrade, so a changed setup is not a surprise.
+        LOG_WARN("Config: settings from firmware before v2 were found and NOT loaded - "
+                 "every parameter starts from its default. Re-apply any tuning you need.");
     }
     
     _initialized = true;

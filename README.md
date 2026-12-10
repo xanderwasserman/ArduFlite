@@ -109,15 +109,15 @@ ArduFlite is a highly modular and real-time flight control framework designed fo
 ### 6. Persistent Configuration System
 
 - **ConfigRegistry Singleton**  
-  - Centralized storage for 95 runtime-tunable parameters.  
+  - Centralized storage for 102 runtime-tunable parameters.  
   - Type-safe get/set with validation and range checking.  
   - Observer pattern for hot-reload of controller parameters.  
 - **NVS Persistence**  
   - Automatic save of modified parameters to ESP32 flash (NVS).  
   - Parameters survive power cycles without recompilation.  
   - Schema versioning with migration support for firmware upgrades.  
-  - Settings saved by firmware older than the HAL (typed NVS entries) are
-    converted on the first boot, so an upgrade keeps them.  
+  - Upgrading from firmware before schema v2 starts every parameter from its
+    default; the first boot logs that the older settings were not loaded.  
 - **JSON Export/Import**  
   - Backup and restore configuration via CLI or serial.  
   - Share tuned configs across multiple aircraft.  

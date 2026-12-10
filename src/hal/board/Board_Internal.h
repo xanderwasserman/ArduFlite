@@ -86,8 +86,9 @@ struct BoardStorage
     std::optional<drivers::NeoPixelIndicator> indicator{};
 
     /// Runtime configuration. Separate namespace from `settings` so a
-    /// config factory-reset cannot wipe the calibration blob.
-    hal::esp32::Esp32KeyValueStore config{ "aflite-cfg" };
+    /// config factory-reset cannot wipe the calibration blob. "arduflite" is
+    /// where firmware before the HAL kept it (see Esp32KeyValueStore).
+    hal::esp32::Esp32KeyValueStore config{ "aflite-cfg", "arduflite" };
 
     /**
      * Sensor drivers. optional because a driver needs a RegisterDevice, and

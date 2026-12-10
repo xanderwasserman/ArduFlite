@@ -17,11 +17,11 @@
  *       would need fifteen methods differing only in the size they write, and
  *       every one reimplemented on any other platform.
  *
- * @note Every value is an NVS blob. Firmware before the HAL wrote integers,
- *       bools and strings as TYPED entries, which a blob read does not see, so
- *       a configuration carried across the upgrade would silently revert to
- *       defaults. begin() rewrites any typed entry in the namespace as a blob
- *       holding the same bytes.
+ * @note Every value is an NVS blob. Firmware before the HAL kept its
+ *       configuration in another namespace, as typed entries, under keys that
+ *       have since been renamed (ADR-040). That configuration is deliberately
+ *       not read: the defaults are the current flying values. begin() only
+ *       notices it, on the first boot, so the upgrade is not silent.
  */
 #ifndef ARDUFLITE_HAL_ESP32_KEY_VALUE_STORE_H
 #define ARDUFLITE_HAL_ESP32_KEY_VALUE_STORE_H
@@ -39,12 +39,13 @@ public:
     ///       Preferences object is opened per operation rather than held, which
     ///       is what keeps this trivially constructible and safe to call from
     ///       any task.
-    constexpr explicit Esp32KeyValueStore(const char* namespaceName) noexcept
-        : _namespace(namespaceName) {}
+    /// @param legacyNamespace where firmware before the HAL kept its
+    ///        configuration, or nullptr. Only checked for, never read.
+    constexpr Esp32KeyValueStore(const char* namespaceName,
+                                 const char* legacyNamespace = nullptr) noexcept
+        : _namespace(namespaceName), _legacyNamespace(legacyNamespace) {}
 
-    /// Opens the namespace and converts typed entries to blobs (see above).
-    /// @return IoError if the namespace cannot be opened; Corrupt if it opened
-    ///         but an entry could not be converted, which then reads as absent.
+    /// Opens the namespace. @return IoError if it cannot be opened.
     Status begin() override;
     Status read (const char* key, void* dst, std::size_t capacity, std::size_t& outLen) override;
     Status write(const char* key, const void* src, std::size_t len) override;
@@ -52,10 +53,15 @@ public:
     Status eraseAll() override;
     Status commit() override;
 
+    [[nodiscard]] bool foundLegacyData() const override { return _foundLegacy; }
+
 private:
-    Status convertTypedEntries();
+    /// Written by every boot of the older firmware, typed; this one stores blobs.
+    static constexpr const char* kLegacyVersionKey = "_schema_ver";
 
     const char* _namespace;
+    const char* _legacyNamespace;
+    bool        _foundLegacy = false;
 };
 
 } // namespace arduflite::hal::esp32

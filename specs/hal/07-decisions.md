@@ -1841,10 +1841,13 @@ which implements the same contract.
 
 ### Consequences
 
-- **The on-flash format changed.** Typed NVS entries became raw byte blobs, so
-  existing stored configuration is not readable and every parameter falls back
-  to its default. Acceptable only because the maintainer is erasing flash for
-  this refactor; it would otherwise need a migration.
+- **The on-flash format changed.** Typed NVS entries became raw byte blobs, in
+  a new namespace, and schema v2 renamed most unit-bearing keys. Configuration
+  stored by earlier firmware is deliberately not read: every parameter starts
+  from its default, which is the current flying value. The first boot finds the
+  older configuration (its typed `_schema_ver` in `arduflite`) and logs that it
+  was not loaded, so the change is not silent. The old entries are left in
+  place, and earlier firmware flashed back still finds them.
 - Config lives in its own NVS namespace (`aflite-cfg`), separate from the
   calibration blob (`arduflite`), so a config factory-reset cannot wipe the IMU
   calibration.

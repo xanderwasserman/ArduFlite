@@ -25,13 +25,10 @@
 
 // Current schema version - increment when making breaking changes.
 //   v2: unit suffixes on every unit-bearing key (att.deadband -> att.deadband_rad,
-//       servo.*.min_pulse -> servo.*.min_pulse_us, ...). Renamed keys hash to new
-//       NVS entries, so v1 values are simply not found and defaults apply.
-//       WIPE NVS AFTER FLASHING - the code defaults are the current flying values.
+//       servo.*.min_pulse -> servo.*.min_pulse_us, ...), in a namespace of its
+//       own. v1 values are not read and defaults apply: the code defaults are
+//       the current flying values (ADR-040). The first boot says so.
 #define CONFIG_SCHEMA_VERSION 2
-
-// NVS namespace for configuration storage
-#define CONFIG_NVS_NAMESPACE "arduflite"
 
 /**
  * @brief Migration function signature.

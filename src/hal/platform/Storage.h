@@ -36,6 +36,11 @@ public:
     virtual Status eraseAll() = 0;
 
     virtual Status commit() = 0;
+
+    /// True if begin() was this store's first, and found configuration that
+    /// firmware before the HAL left elsewhere. That configuration is not read;
+    /// the caller says so, once.
+    [[nodiscard]] virtual bool foundLegacyData() const { return false; }
 };
 
 struct FileInfo

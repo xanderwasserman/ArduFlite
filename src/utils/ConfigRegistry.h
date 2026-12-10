@@ -13,7 +13,11 @@
 #ifndef CONFIG_REGISTRY_H
 #define CONFIG_REGISTRY_H
 
-#include <Arduino.h>
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+#include "src/hal/platform/Mutex.h"
 #include <functional>
 #include <vector>
 #include <unordered_map>
@@ -83,10 +87,10 @@ struct ConfigParam {
 
 /**
  * @brief Change notification passed to observers.
- *        Key is stored as String to prevent dangling pointers after lock release.
+ *        Key is stored by value to prevent dangling pointers after lock release.
  */
 struct ConfigChange {
-    String      key;   ///< Owned copy of key string
+    std::string key;   ///< Owned copy of key string
     ConfigType  type;
     ConfigValue oldValue;
     ConfigValue newValue;
@@ -123,6 +127,17 @@ public:
      * @brief Get singleton instance.
      */
     static ConfigRegistry& instance();
+
+    /**
+     * @brief Supply the lock guarding the registry.
+     *
+     * Call once, after Board::begin(). Until it is called the registry runs
+     * unlocked, which is correct: the only thing running before then is
+     * static-initialisation registration, which is single-threaded.
+     *
+     * Injected rather than created here — see ADR-048.
+     */
+    void setMutex(arduflite::hal::Mutex* mutex);
 
     /**
      * @brief Initialize the registry (call after FreeRTOS is ready).
@@ -187,6 +202,21 @@ public:
     void resetAll();
 
     /**
+     * @brief Groups a run of writes (an import, a reset of everything) so the
+     *        "reboot to apply" notice comes once, as a count, not once per key.
+     *
+     * Held on the stack around the writes. A write from another task while one
+     * is held is counted in the summary rather than named.
+     */
+    class BulkWrite {
+    public:
+        BulkWrite() noexcept;
+        ~BulkWrite();
+        BulkWrite(const BulkWrite&) = delete;
+        BulkWrite& operator=(const BulkWrite&) = delete;
+    };
+
+    /**
      * @brief Subscribe to configuration changes.
      * @param pattern Key pattern (exact key or wildcard like "rate.roll.*")
      * @param callback Function to call on matching changes
@@ -202,7 +232,7 @@ public:
      * @brief Get list of dirty parameter keys (safe copies).
      * @return Vector of key strings (copies, not references)
      */
-    std::vector<String> getDirtyKeys() const;
+    std::vector<std::string> getDirtyKeys() const;
 
     /**
      * @brief Clear dirty flag for a parameter.
@@ -273,8 +303,14 @@ private:
     );
 
     std::unordered_map<std::string, ConfigParam> _params;
-    std::vector<std::pair<String, ConfigObserver>> _observers;
-    mutable std::atomic<SemaphoreHandle_t> _mutex{nullptr};
+    std::vector<std::pair<std::string, ConfigObserver>> _observers;
+    /// Guards _params and _observers. Injected via setMutex() once Board's
+    /// pool exists — NOT created here. Null before that, which is safe: the
+    /// only code running that early is static-init registration, on one thread.
+    mutable std::atomic<arduflite::hal::Mutex*> _mutex{nullptr};
+
+    std::atomic<std::uint32_t> _bulkDepth{0};       ///< BulkWrite scopes open
+    std::atomic<std::uint32_t> _bulkRebootKeys{0};  ///< reboot-only keys written in them
     
     // Pending registration queue for params registered before FreeRTOS
     struct PendingRegistration {
@@ -300,13 +336,13 @@ template<> float    ConfigRegistry::get<float>(const char* key) const;
 template<> int32_t  ConfigRegistry::get<int32_t>(const char* key) const;
 template<> uint8_t  ConfigRegistry::get<uint8_t>(const char* key) const;
 template<> bool     ConfigRegistry::get<bool>(const char* key) const;
-template<> String   ConfigRegistry::get<String>(const char* key) const;
+template<> std::string ConfigRegistry::get<std::string>(const char* key) const;
 
 template<> bool ConfigRegistry::set<float>(const char* key, float value);
 template<> bool ConfigRegistry::set<int32_t>(const char* key, int32_t value);
 template<> bool ConfigRegistry::set<uint8_t>(const char* key, uint8_t value);
 template<> bool ConfigRegistry::set<bool>(const char* key, bool value);
-template<> bool ConfigRegistry::set<String>(const char* key, String value);
+template<> bool ConfigRegistry::set<std::string>(const char* key, std::string value);
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Convenience Macros for Static Registration
@@ -347,50 +383,62 @@ struct ConfigRegistrar {
  * @param max_val      Maximum value
  * @param desc         Description string
  */
-#define CONFIG_FLOAT(key_macro, default_val, min_val, max_val, desc) \
+#define CONFIG_FLOAT_AS(key_macro, default_val, min_val, max_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::FLOAT, \
         ConfigValue{(float)(default_val)}, \
         ConfigValue{(float)(min_val)}, \
         ConfigValue{(float)(max_val)}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_FLOAT(key_macro, default_val, min_val, max_val, desc) CONFIG_FLOAT_AS(key_macro, default_val, min_val, max_val, desc, false)
+/// As CONFIG_FLOAT, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_FLOAT_REBOOT(key_macro, default_val, min_val, max_val, desc) CONFIG_FLOAT_AS(key_macro, default_val, min_val, max_val, desc, true)
 
 /**
  * @brief Register an int32 parameter.
  */
-#define CONFIG_INT(key_macro, default_val, min_val, max_val, desc) \
+#define CONFIG_INT_AS(key_macro, default_val, min_val, max_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::INT32, \
         ConfigValue{(int32_t)(default_val)}, \
         ConfigValue{(int32_t)(min_val)}, \
         ConfigValue{(int32_t)(max_val)}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_INT(key_macro, default_val, min_val, max_val, desc) CONFIG_INT_AS(key_macro, default_val, min_val, max_val, desc, false)
+/// As CONFIG_INT, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_INT_REBOOT(key_macro, default_val, min_val, max_val, desc) CONFIG_INT_AS(key_macro, default_val, min_val, max_val, desc, true)
 
 /**
  * @brief Register a uint8 parameter.
  */
-#define CONFIG_UINT8(key_macro, default_val, min_val, max_val, desc) \
+#define CONFIG_UINT8_AS(key_macro, default_val, min_val, max_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::UINT8, \
         ConfigValue{(uint8_t)(default_val)}, \
         ConfigValue{(uint8_t)(min_val)}, \
         ConfigValue{(uint8_t)(max_val)}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_UINT8(key_macro, default_val, min_val, max_val, desc) CONFIG_UINT8_AS(key_macro, default_val, min_val, max_val, desc, false)
+/// As CONFIG_UINT8, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_UINT8_REBOOT(key_macro, default_val, min_val, max_val, desc) CONFIG_UINT8_AS(key_macro, default_val, min_val, max_val, desc, true)
 
 /**
  * @brief Register a boolean parameter.
  */
-#define CONFIG_BOOL(key_macro, default_val, desc) \
+#define CONFIG_BOOL_AS(key_macro, default_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::BOOL, \
         ConfigValue{(bool)(default_val)}, \
         ConfigValue{false}, \
         ConfigValue{true}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_BOOL(key_macro, default_val, desc) CONFIG_BOOL_AS(key_macro, default_val, desc, false)
+/// As CONFIG_BOOL, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_BOOL_REBOOT(key_macro, default_val, desc) CONFIG_BOOL_AS(key_macro, default_val, desc, true)
 
 /**
  * @brief Register a string parameter.
@@ -398,13 +446,16 @@ struct ConfigRegistrar {
  * @param default_val  Default string value (max CONFIG_STRING_MAX_LEN-1 chars)
  * @param desc         Description string
  */
-#define CONFIG_STRING(key_macro, default_val, desc) \
+#define CONFIG_STRING_AS(key_macro, default_val, desc, reboot) \
     static ConfigRegistrar CONFIG_UNIQUE_NAME(_cfg_)( \
         key_macro, ConfigType::STRING, \
         ConfigValue{(const char*)(default_val)}, \
         ConfigValue{(const char*)""}, \
         ConfigValue{(const char*)""}, \
-        desc, false \
+        desc, reboot \
     )
+#define CONFIG_STRING(key_macro, default_val, desc) CONFIG_STRING_AS(key_macro, default_val, desc, false)
+/// As CONFIG_STRING, for a value read only at boot: a change warns "reboot to apply".
+#define CONFIG_STRING_REBOOT(key_macro, default_val, desc) CONFIG_STRING_AS(key_macro, default_val, desc, true)
 
 #endif // CONFIG_REGISTRY_H

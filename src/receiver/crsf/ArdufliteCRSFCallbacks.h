@@ -13,11 +13,11 @@
 #include "src/utils/CommandSystem.h"
 #include "src/utils/ControlMixer.h"
 
-#include <Arduino.h>
 
 namespace CRSFCallbacks {
   void onFailsafe();
   void onFailsafeExit();
+  void onFrameEnd();
   void onRoll(uint8_t ch, float v);
   void onPitch(uint8_t ch, float v);
   void onYaw(uint8_t ch, float v);

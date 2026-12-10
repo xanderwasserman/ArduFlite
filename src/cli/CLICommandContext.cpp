@@ -7,13 +7,17 @@
  * Licensed under the MIT License. See LICENSE file for details.
  */
 #include "src/cli/CLICommandContext.h"
+#include "src/state/GroundSafety.h"
 #include "src/utils/Logging.h"
 
 namespace
 {
 ArduFliteController* cliController = nullptr;
-ArduFliteIMU* cliIMU = nullptr;
+arduflite::estimation::InertialSubsystem* cliIMU = nullptr;
 ArduFliteFlashTelemetry* cliFlashTelemetry = nullptr;
+ConsoleHandover consoleHandover = nullptr;
+ConsoleMavlinkDetector mavlinkDetector = nullptr;
+bool handoverRequested = false;   // set and read only by the CLI task
 }
 
 void setCliController(ArduFliteController* controller)
@@ -21,7 +25,7 @@ void setCliController(ArduFliteController* controller)
     cliController = controller;
 }
 
-void setCliIMU(ArduFliteIMU* imu)
+void setCliIMU(arduflite::estimation::InertialSubsystem* imu)
 {
     cliIMU = imu;
 }
@@ -36,7 +40,7 @@ ArduFliteController* getCliController()
     return cliController;
 }
 
-ArduFliteIMU* getCliIMU()
+arduflite::estimation::InertialSubsystem* getCliIMU()
 {
     return cliIMU;
 }
@@ -48,17 +52,41 @@ ArduFliteFlashTelemetry* getCliFlashTelemetry()
 
 bool rejectUnsafeGroundCommand(const char* action)
 {
-    if (cliController && cliController->isArmed())
-    {
-        LOG_ERR("Cannot %s while armed — disarm first!", action);
-        return true;
-    }
+    const bool armed = (cliController != nullptr) && cliController->isArmed();
 
-    if (cliIMU && cliIMU->getFlightState() == INFLIGHT)
+    switch (groundCommandBlock(armed, getFlightState()))
     {
-        LOG_ERR("Cannot %s while INFLIGHT.", action);
-        return true;
+        case GroundBlock::Armed:
+            LOG_ERR("Cannot %s while armed — disarm first!", action);
+            return true;
+        case GroundBlock::InFlight:
+            LOG_ERR("Cannot %s while INFLIGHT.", action);
+            return true;
+        case GroundBlock::None:
+            break;
     }
-
     return false;
+}
+
+void setConsoleHandover(ConsoleHandover handover, ConsoleMavlinkDetector detector)
+{
+    consoleHandover   = handover;
+    mavlinkDetector   = detector;
+    handoverRequested = false;
+}
+
+bool consoleCarriesMavlink(std::uint8_t byte)
+{
+    return mavlinkDetector != nullptr && mavlinkDetector(byte);
+}
+
+bool requestConsoleHandover()
+{
+    handoverRequested = (consoleHandover != nullptr);
+    return handoverRequested;
+}
+
+ConsoleHandover pendingConsoleHandover()
+{
+    return handoverRequested ? consoleHandover : nullptr;
 }

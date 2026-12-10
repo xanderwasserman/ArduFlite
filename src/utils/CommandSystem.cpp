@@ -6,8 +6,10 @@
  *
  * Licensed under the MIT License. See LICENSE file for details.
  */
+#include "src/hal/board/Board.h"
 #include "src/utils/CommandSystem.h"
 #include "src/mission_planner/MissionPlanner.h"
+#include "src/state/GroundSafety.h"
 #include "src/utils/Logging.h"
 #include "src/utils/ConfigHelpers.h"
 #include "src/utils/ControlMixer.h"
@@ -31,7 +33,7 @@ CommandSystem::CommandSystem()
     if (!commandQueue_)
     {
         LOG_ERR("FATAL: Failed to create CommandSystem queue — system will restart.");
-        ESP.restart();
+        arduflite::board::Board::instance().system().reboot();
     }
 }
 
@@ -54,7 +56,9 @@ bool CommandSystem::pushCommand(const SystemCommand& cmd)
     if (xQueueSend(commandQueue_, &cmd, 0) != pdPASS)
     {
         static unsigned long lastWarnMs = 0;
-        unsigned long nowMs = millis();
+        const unsigned long nowMs = static_cast<unsigned long>(
+            arduflite::board::Board::instance().clock().now()
+                .time_since_epoch().count() / 1000);
         if (nowMs - lastWarnMs > 1000)
         {
             LOG_WARN("CommandSystem: queue full — command dropped");
@@ -65,10 +69,12 @@ bool CommandSystem::pushCommand(const SystemCommand& cmd)
     return true;
 }
 
-void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIMU* imu,
-                                     ArdufliteCRSFReceiver* receiver, ArdufliteCRSFTelemetry* crsfTelemetry)
+void CommandSystem::processCommands(ArduFliteController* controller, arduflite::estimation::InertialSubsystem* imu,
+                                     arduflite::device::RcLink* rcLink)
 {
     if (!commandQueue_) return;
+    if (calibrating_) { finishCalibration(controller, imu); }
+
     SystemCommand cmd;
 
     // Process up to MAX_COMMANDS_PER_TICK pending commands (non-blocking)
@@ -85,39 +91,57 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
         {
             case CMD_RESET:
             {
+                // Checked here as well as at each source, as for calibration:
+                // the request may have been queued on state that has changed.
+                if (controller != nullptr &&
+                    groundCommandBlock(controller->isArmed(), getFlightState()) != GroundBlock::None)
+                {
+                    LOG_ERR("Reboot refused: armed or in flight.");
+                    break;
+                }
                 LOG_DBG("Processing RESET command...");
-                ESP.restart();
+                arduflite::board::Board::instance().system().reboot();
                 break;
             }
 
             case CMD_CALIBRATE:
             {
                 LOG_DBG("Processing CALIBRATE command...");
-                if (imu != nullptr && controller != nullptr && crsfTelemetry != nullptr)
+                if (imu == nullptr || controller == nullptr)
                 {
-                    // Pause controller tasks during calibration to avoid servo glitches
-                    controller->pauseTasks();
-
-                    // Pause CRSF telemetry to prevent WDT timeout during long calibration
-                    crsfTelemetry->pauseTask();
-
-                    // selfCalibrate() internally handles IMU task pause/resume
-                    // and resets filter state after new offsets are applied
-                    if (!imu->selfCalibrate())
-                    {
-                        LOG_ERR("IMU calibration failed!");
-                    }
-
-                    // Resume CRSF telemetry
-                    crsfTelemetry->resumeTask();
-
-                    // Resume controller tasks
-                    controller->resumeTasks();
+                    LOG_ERR("CMD_CALIBRATE: requires non-null IMU and Controller pointers - one is missing.");
+                    break;
                 }
-                else
+                if (calibrating_)
                 {
-                    LOG_ERR("CMD_CALIBRATE: requires non-null IMU, Controller, and CRSF telemetry pointers — one is missing.");
+                    LOG_WARN("IMU calibration already running.");
+                    break;
                 }
+                // Checked here as well as at each source: the button reaches
+                // this queue without a check of its own, and pausing the
+                // control loops in flight is not recoverable.
+                if (groundCommandBlock(controller->isArmed(), getFlightState()) != GroundBlock::None)
+                {
+                    LOG_ERR("IMU calibration refused: armed or in flight.");
+                    break;
+                }
+                if (const arduflite::Status status = imu->startCalibration(
+                        arduflite::estimation::CalibrationService::Kind::Inertial);
+                    status != arduflite::Status::Ok)
+                {
+                    LOG_ERR("IMU calibration not started: %s", arduflite::toString(status));
+                    break;
+                }
+
+                // The control loops pause, deliberately: calibration needs the
+                // airframe still, and surfaces answering the sticks during it
+                // are confusing and a finger hazard. This loop keeps running
+                // and draining commands; finishCalibration() resumes them.
+                // Telemetry keeps running too: the sampling task accumulates
+                // the calibration while it ticks.
+                controller->pauseTasks();
+                calibrating_ = true;
+                LOG_INF("IMU calibration started. Keep the aircraft still until it reports complete.");
                 break;
             }
 
@@ -138,17 +162,31 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
             case CMD_SET_SETPOINT:
             {
                 LOG_DBG("Processing CMD_SET_SETPOINT: roll=%.3f, pitch=%.3f, yaw=%.3f",
-                        cmd.setpoint.roll, cmd.setpoint.pitch, cmd.setpoint.yaw);
+                        cmd.setpointRoll, cmd.setpointPitch, cmd.setpointYaw);
 
                 if (controller != nullptr)
                 {
-                    if (controller->getMode() == ATTITUDE_MODE)
+                    // Dispatch on what the value IS, never on the mode: a value
+                    // scaled for one interpretation and delivered as another is
+                    // how a deg/s value ends up on a servo.
+                    switch (cmd.setpointKind)
                     {
-                        controller->setAttitudeSetpoint(cmd.setpoint);
-                    }
-                    else
-                    {
-                        controller->setRateSetpoint(cmd.setpoint);
+                        case SystemCommand::SetpointKind::Sticks:
+                            ControlMixer::applySticks(*controller,
+                                toAxisCommand(cmd.setpointRoll, cmd.setpointPitch, cmd.setpointYaw));
+                            break;
+                        case SystemCommand::SetpointKind::Attitude:
+                            controller->setAttitudeSetpoint(
+                                AttitudeDeg{ cmd.setpointRoll, cmd.setpointPitch, cmd.setpointYaw });
+                            break;
+                        case SystemCommand::SetpointKind::Rate:
+                            controller->setRateSetpoint(
+                                AngularRateDps{ cmd.setpointRoll, cmd.setpointPitch, cmd.setpointYaw });
+                            break;
+                        case SystemCommand::SetpointKind::Manual:
+                            controller->setManualCommand(
+                                toAxisCommand(cmd.setpointRoll, cmd.setpointPitch, cmd.setpointYaw));
+                            break;
                     }
                 }
                 else
@@ -178,10 +216,14 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
                 LOG_DBG("Processing CMD_SET_ARM: state=%s", cmd.x_value ? "YES" : "NO");
                 if (controller != nullptr)
                 {
-                    if (cmd.x_value)
+                    if (cmd.x_value && calibrating_)
+                    {
+                        LOG_ERR("ARM REJECTED - IMU calibration in progress.");
+                    }
+                    else if (cmd.x_value)
                     {
                         // Run preflight checks and arm if passed
-                        bool armed = controller->arm(receiver);
+                        bool armed = controller->arm(rcLink);
                         if (!armed)
                         {
                             LOG_ERR("ARM REJECTED - preflight checks failed!");
@@ -217,7 +259,7 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
                     {
                         controller->disarm();
                         if (flashTelemetry.isLogging() &&
-                            (imu == nullptr || imu->getFlightState() != INFLIGHT))
+                            (imu == nullptr || getFlightState() != INFLIGHT))
                         {
                             flashTelemetry.stopLogging();
                         }
@@ -257,10 +299,10 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
 
             case CMD_SET_SETPOINT_ROLL:
             {
-                LOG_DBG("Processing CMD_SET_SETPOINT_ROLL: roll=%.3f", cmd.setpoint.roll);
+                LOG_DBG("Processing CMD_SET_SETPOINT_ROLL: roll=%.3f", cmd.setpointRoll);
                 if (controller != nullptr)
                 {
-                    controller->setAttitudeSetpointAxis(0, cmd.setpoint.roll);
+                    controller->setAttitudeSetpointAxis(0, cmd.setpointRoll);
                 }
                 else
                 {
@@ -271,10 +313,10 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
 
             case CMD_SET_SETPOINT_PITCH:
             {
-                LOG_DBG("Processing CMD_SET_SETPOINT_PITCH: pitch=%.3f", cmd.setpoint.pitch);
+                LOG_DBG("Processing CMD_SET_SETPOINT_PITCH: pitch=%.3f", cmd.setpointPitch);
                 if (controller != nullptr)
                 {
-                    controller->setAttitudeSetpointAxis(1, cmd.setpoint.pitch);
+                    controller->setAttitudeSetpointAxis(1, cmd.setpointPitch);
                 }
                 else
                 {
@@ -285,10 +327,10 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
 
             case CMD_SET_SETPOINT_YAW:
             {
-                LOG_DBG("Processing CMD_SET_SETPOINT_YAW: yaw=%.3f", cmd.setpoint.yaw);
+                LOG_DBG("Processing CMD_SET_SETPOINT_YAW: yaw=%.3f", cmd.setpointYaw);
                 if (controller != nullptr)
                 {
-                    controller->setAttitudeSetpointAxis(2, cmd.setpoint.yaw);
+                    controller->setAttitudeSetpointAxis(2, cmd.setpointYaw);
                 }
                 else
                 {
@@ -396,7 +438,7 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
                 LOG_DBG("Processing CMD_UPDATE_ATT_DEADBAND");
                 if (controller != nullptr)
                 {
-                    float deadband = ConfigRegistry::instance().get<float>(CONFIG_KEY_ATT_DEADBAND);
+                    float deadband = ConfigRegistry::instance().get<float>(CONFIG_KEY_ATT_DEADBAND_RAD);
                     controller->setAttitudeDeadband(deadband);
                 }
                 break;
@@ -416,4 +458,52 @@ void CommandSystem::processCommands(ArduFliteController* controller, ArduFliteIM
             }
         } // end switch
     } // end while
+}
+
+void CommandSystem::finishCalibration(ArduFliteController* controller,
+                                      arduflite::estimation::InertialSubsystem* imu)
+{
+    using Outcome = arduflite::estimation::InertialSubsystem::CalibrationOutcome;
+    if (imu == nullptr || controller == nullptr) { return; }
+
+    const Outcome outcome = imu->pollCalibration();
+    switch (outcome.state)
+    {
+        case Outcome::State::Running:
+            return;
+
+        case Outcome::State::Applied:
+            LOG_INF("IMU calibration complete. Gyro bias %.2f, %.2f, %.2f deg/s; "
+                    "accel offset %.3f, %.3f, %.3f g.",
+                    outcome.offsets.gyro_dps.x, outcome.offsets.gyro_dps.y, outcome.offsets.gyro_dps.z,
+                    outcome.offsets.accel_g.x, outcome.offsets.accel_g.y, outcome.offsets.accel_g.z);
+            if (!outcome.stored)
+            {
+                LOG_ERR("IMU calibration NOT saved - it applies until reboot only.");
+            }
+            break;
+
+        case Outcome::State::Failed:
+            switch (outcome.error)
+            {
+                case arduflite::Status::Timeout:
+                    LOG_ERR("IMU calibration abandoned: the IMU is not sampling.");
+                    break;
+                case arduflite::Status::IoError:
+                    LOG_ERR("IMU calibration failed: too few good IMU readings. Check the IMU.");
+                    break;
+                case arduflite::Status::OutOfRange:
+                    LOG_ERR("IMU calibration rejected: readings out of range (imu.expected_g, "
+                            "imu.gravity_tol_g, imu.gyro_bias_max_dps). Keep the aircraft level "
+                            "and still and try again.");
+                    break;
+                default:
+                    LOG_ERR("IMU calibration failed: %s.", arduflite::toString(outcome.error));
+                    break;
+            }
+            break;
+    }
+
+    controller->resumeTasks();
+    calibrating_ = false;
 }
